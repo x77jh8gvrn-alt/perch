@@ -1,0 +1,106 @@
+export type TableName =
+  | "profiles"
+  | "voice_samples"
+  | "scout_items"
+  | "drafts"
+  | "published_posts"
+  | "daily_metrics"
+  | "batch_reviews";
+
+export interface Profile {
+  id: number;
+  handle: string;
+  display_name: string;
+  timezone: string;
+  created_at: string;
+}
+
+export interface VoiceSample {
+  id: number;
+  profile_id: number;
+  body: string;
+  views: number | null;
+  likes: number | null;
+  posted_at: string | null;
+  is_top_post: number;
+}
+
+export type ScoutSource = "query" | "feed" | "watchlist" | "train";
+
+export interface ScoutItem {
+  id: number;
+  profile_id: number;
+  source: ScoutSource;
+  url: string | null;
+  author: string | null;
+  body: string;
+  posted_at: string | null;
+  views: number | null;
+  views_per_hour: number | null;
+  lane: string | null;
+  saved_at: string;
+}
+
+export type DraftStatus = "draft" | "ready" | "published";
+
+export interface Draft {
+  id: number;
+  profile_id: number;
+  idea_id: string | null;
+  angle: string | null;
+  body: string;
+  hook_options: string | null;
+  preflight_score: number | null;
+  preflight_flags: string | null;
+  planned_at: string | null;
+  status: DraftStatus;
+  visual_path: string | null;
+  source_url: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PublishedPost {
+  id: number;
+  profile_id: number;
+  draft_id: number | null;
+  x_post_id: string | null;
+  body: string;
+  published_at: string;
+  views: number | null;
+  likes: number | null;
+  replies: number | null;
+  reposts: number | null;
+  bookmarks: number | null;
+  is_v2_candidate: number;
+}
+
+export interface DailyMetric {
+  id: number;
+  profile_id: number;
+  day: string;
+  followers: number | null;
+  replies_sent: number;
+  originals_posted: number;
+}
+
+export type Verdict = "repeat" | "fix" | "stop";
+
+export interface BatchReview {
+  id: number;
+  profile_id: number;
+  week_start: string;
+  post_id: number | null;
+  verdict: Verdict;
+  note: string | null;
+  created_at: string;
+}
+
+export type Provider = "xai" | "openai" | "anthropic" | "ollama";
+
+export interface FeedItem {
+  title: string;
+  link: string;
+  published: string | null;
+  summary: string;
+}
