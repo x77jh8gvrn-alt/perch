@@ -1,11 +1,12 @@
 [package]
 name = "perch"
-version = "0.3.0"
+version = "0.4.0"
 description = "Local-first, open-source native macOS X Creator Command Center"
 authors = ["Perch contributors"]
 license = "MIT"
 repository = "https://github.com/x77jh8gvrn-alt/perch"
 edition = "2021"
+default-run = "perch"
 rust-version = "1.80"
 
 [lib]
@@ -37,3 +38,7 @@ keyring = { version = "3" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[[bin]]
+name = "perch-cli"
+path = "src/bin/perch-cli.rs"

@@ -50,6 +50,23 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 - **5x-Median V2 Rule** detector with **Create Same-Day V2**.
 - **Sunday Batch Review** (Repeat / Fix / Stop) saved locally, with Markdown export.
 
+### Agent Bridge & Live Sync (v0.4.0)
+- SQLite runs in WAL mode with a 5-second busy timeout, so the app and outside tools can use `perch.db` at the same time.
+- Perch watches `PRAGMA data_version` and refreshes plans, milestones, drafts, Scout items, voice samples, and metrics in the open window when another process writes to the database. Unsaved composer text and focus are kept.
+- **`perch-cli`** is a local command-line agent bridge built from the same Rust core, so migrations and `perch.plan.v1` imports behave exactly like the app:
+
+```bash
+cd src-tauri && cargo build --release --bin perch-cli
+./target/release/perch-cli status
+./target/release/perch-cli plan import ./my-plan.json
+./target/release/perch-cli milestone add "Reach 1k" --target-followers 1000
+./target/release/perch-cli checklist check week
+./target/release/perch-cli draft add --text "Draft from my agent" --pillar Build
+./target/release/perch-cli metrics log --followers 1250 --replies 12
+```
+
+Add `--json` for machine-readable output. The default database is `~/Library/Application Support/com.perch.app/perch.db`; override it with `--db <path>` or `PERCH_DB_PATH`. **Settings → Agent Bridge & Live Sync** shows the live sync status and the database path.
+
 ### Command palette
 - Press **⌘K** to jump to any tab, create a draft, run Live Grok Scout, import a plan, or export a plan or full backup.
 

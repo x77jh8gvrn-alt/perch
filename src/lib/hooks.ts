@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { deleteRow, listRows, upsertRow } from "./storage";
 import type { TableName } from "./types";
+import { subscribeDbChanges } from "./dbReload";
 
 export function useRows<T extends { id: number }>(table: TableName) {
   const [rows, setRows] = useState<T[]>([]);
@@ -21,6 +22,10 @@ export function useRows<T extends { id: number }>(table: TableName) {
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  // Live reload when perch.db is changed by another process (perch-cli agent bridge).
+  // Only the row lists are refreshed, so unsaved composer text and focus are kept.
+  useEffect(() => subscribeDbChanges(() => void reload()), [reload]);
 
   const save = useCallback(
     async (row: Partial<T> & Record<string, unknown>) => {

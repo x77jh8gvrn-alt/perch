@@ -1,8 +1,9 @@
 mod ai;
-mod db;
+pub mod db;
 mod feeds;
 mod grok;
-mod plans;
+pub mod plans;
+pub mod cli;
 mod secrets;
 
 use db::Db;
@@ -183,6 +184,41 @@ fn export_plan_bundle(state: State<'_, Db>, plan_id: Option<i64>) -> Result<Valu
     plans::export_bundle(&*lock(&state)?, plan_id)
 }
 
+pub const DB_CHANGED_EVENT: &str = "perch://db-changed";
+const DB_WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Polls PRAGMA data_version on a dedicated connection and emits
+/// perch://db-changed whenever another connection (for example perch-cli) commits.
+fn spawn_db_watcher(app: tauri::AppHandle, path: std::path::PathBuf) {
+    use tauri::Emitter;
+    std::thread::spawn(move || {
+        let mut watcher: Option<rusqlite::Connection> = None;
+        let mut last: Option<i64> = None;
+        loop {
+            std::thread::sleep(DB_WATCH_INTERVAL);
+            if watcher.is_none() {
+                watcher = db::open_watcher(&path).ok();
+                last = None;
+            }
+            let Some(conn) = watcher.as_ref() else { continue };
+            match db::data_version(conn) {
+                Ok(v) => {
+                    if let Some(prev) = last {
+                        if prev != v {
+                            let _ = app.emit(DB_CHANGED_EVENT, v);
+                        }
+                    }
+                    last = Some(v);
+                }
+                Err(_) => {
+                    watcher = None;
+                    last = None;
+                }
+            }
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -195,6 +231,7 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             let conn = db::open(&dir.join("perch.db")).map_err(std::io::Error::other)?;
             app.manage(Db(Mutex::new(conn)));
+            spawn_db_watcher(app.handle().clone(), dir.join("perch.db"));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

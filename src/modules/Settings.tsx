@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Download, KeyRound, RefreshCw, RotateCw, Trash2, X } from "lucide-react";
+import { Copy, Download, KeyRound, RefreshCw, RotateCw, Trash2, X } from "lucide-react";
 import { useUpdaterState } from "../lib/useUpdater";
 import { formatUpdateStatus, RELEASES_URL, runUpdateCheck, runUpdateInstall } from "../lib/updater";
 import { Notice, errorMessage } from "../components/ui";
 import { useLocalSetting } from "../lib/hooks";
 import { databasePath, downloadText, exportBackup, isTauri, secretDelete, secretExists, secretSet } from "../lib/storage";
 import type { Provider } from "../lib/types";
+import { subscribeDbChanges } from "../lib/dbReload";
 
 const PROVIDERS: [Provider, string, string][] = [
   ["xai", "xAI / Grok", "grok-3-mini"],
@@ -23,6 +24,20 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
   const [dbPath, setDbPath] = useState("");
   const updater = useUpdaterState();
+  const [copiedPath, setCopiedPath] = useState(false);
+  const [lastExternalChange, setLastExternalChange] = useState<Date | null>(null);
+
+  useEffect(() => subscribeDbChanges(() => setLastExternalChange(new Date())), []);
+
+  const copyDbPath = async () => {
+    try {
+      await navigator.clipboard.writeText(dbPath);
+      setCopiedPath(true);
+      setTimeout(() => setCopiedPath(false), 1500);
+    } catch {
+      setMsg({ tone: "bad", text: "Could not copy the database path." });
+    }
+  };
 
   const refresh = async () => {
     const next: Record<string, boolean> = {};
@@ -154,6 +169,38 @@ export function Settings({ onClose }: { onClose: () => void }) {
           <p className="muted mb-2 text-[12px] break-all">Database: {dbPath}</p>
           <button className="btn" onClick={() => void backup()}><Download size={14} /> Export JSON backup</button>
           <p className="muted mt-1 text-[12px]">The backup contains your drafts, posts, and metrics. It never contains API keys.</p>
+        </div>
+
+        <div className="mt-4 border-t pt-4" style={{ borderColor: "var(--border)" }}>
+          <span className="label">Agent Bridge &amp; Live Sync</span>
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
+            <span className="font-medium" style={{ color: isTauri() ? "var(--ok)" : undefined }}>
+              {isTauri() ? "Active: WAL mode" : "Browser preview: no SQLite database"}
+            </span>
+            {isTauri() && (
+              <span className="muted">
+                ·{" "}
+                {lastExternalChange
+                  ? "Last external change at " + lastExternalChange.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+                  : "Views refresh automatically when perch.db changes"}
+              </span>
+            )}
+          </div>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <code className="muted min-w-0 flex-1 break-all text-[12px]">{dbPath}</code>
+            <button className="btn" disabled={!dbPath} onClick={() => void copyDbPath()}><Copy size={14} /> {copiedPath ? "Copied" : "Copy Path"}</button>
+          </div>
+          <p className="muted mb-1 text-[12px]">
+            The <code>perch-cli</code> command-line tool lets an AI agent or script read and update your plan, milestones, checklist, drafts, and metrics in this same database. Changes show up in the open app within about 2 seconds.
+          </p>
+          <pre className="overflow-x-auto rounded-lg border p-2 text-[11px] leading-5" style={{ borderColor: "var(--border)" }}>{`perch-cli status
+perch-cli plan import ./my-plan.json
+perch-cli draft add --text "Draft from my agent" --pillar Build
+perch-cli checklist check week
+perch-cli metrics log --followers 1250 --replies 12`}</pre>
+          <p className="muted mt-1 text-[12px]">
+            Build it from the repo with <code>cargo build --release --bin perch-cli</code> (in <code>src-tauri</code>). Add <code>--json</code> for machine-readable output, or <code>--db &lt;path&gt;</code> to use another database. Run <code>perch-cli help</code> for every command.
+          </p>
         </div>
       </div>
     </div>

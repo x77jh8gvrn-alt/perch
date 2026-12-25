@@ -1,0 +1,805 @@
+//! Local perch-cli agent bridge. Reads and writes the same SQLite database as the
+//! Perch GUI, reusing the app's migrations (db) and perch.plan.v1 import (plans).
+
+use crate::{db, plans};
+use rusqlite::Connection;
+use serde_json::{json, Map, Value};
+use std::path::PathBuf;
+
+pub const HELP: &str = "perch-cli - agent bridge for the Perch macOS app
+
+USAGE:
+  perch-cli [--db <path>] [--json] <command> [args]
+
+GLOBAL OPTIONS:
+  --db <path>     Database file (default: ~/Library/Application Support/com.perch.app/perch.db,
+                  or the PERCH_DB_PATH environment variable)
+  --json          Print machine-readable JSON
+
+COMMANDS:
+  status                                   Active plan, followers, milestones, today's checklist, drafts
+  db-path                                  Print the resolved perch.db path
+  plan import <file.json>                  Import a perch.plan.v1 bundle as the active plan
+  plan show                                Show the active plan and its milestones
+  milestone list                           List milestones of the active plan
+  milestone add <title> [--target-followers N] [--target-date YYYY-MM-DD] [--week N] [--phase P] [--description D]
+  milestone done <id>                      Mark a milestone done
+  milestone undone <id>                    Mark a milestone not done
+  checklist list [--date YYYY-MM-DD]       Today's Plan checklist (originals, spacing, reply cap, week milestone)
+  checklist check <key|id>                 Mark a checklist item done (milestone:<id>, week, or a milestone id)
+  checklist uncheck <key|id>               Mark a checklist item not done
+  draft list [--status draft|ready|published]
+  draft add --text \"...\" [--pillar P] [--kind K] [--status S] [--planned-at ISO]
+  metrics log [--date YYYY-MM-DD] [--followers N] [--replies N] [--originals N]
+  metrics list                             List logged daily metrics
+  snapshot ...                             Alias for metrics log
+  help                                     Show this help
+";
+
+struct Args {
+    db: Option<String>,
+    json: bool,
+    rest: Vec<String>,
+}
+
+fn split_args(argv: &[String]) -> Result<Args, String> {
+    let mut out = Args { db: None, json: false, rest: Vec::new() };
+    let mut i = 0;
+    while i < argv.len() {
+        let a = &argv[i];
+        if a == "--json" {
+            out.json = true;
+        } else if a == "--db" {
+            i += 1;
+            out.db = Some(argv.get(i).ok_or("--db needs a path")?.clone());
+        } else if let Some(p) = a.strip_prefix("--db=") {
+            out.db = Some(p.to_string());
+        } else {
+            out.rest.push(a.clone());
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// Pulls --flag value (or --flag=value) out of args. Returns the value if present.
+fn take_opt(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, String> {
+    let mut found = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == flag {
+            if i + 1 >= args.len() {
+                return Err(format!("{flag} needs a value"));
+            }
+            found = Some(args.remove(i + 1));
+            args.remove(i);
+            continue;
+        }
+        if let Some(v) = args[i].strip_prefix(&format!("{flag}=")) {
+            found = Some(v.to_string());
+            args.remove(i);
+            continue;
+        }
+        i += 1;
+    }
+    Ok(found)
+}
+
+fn take_int(args: &mut Vec<String>, flag: &str) -> Result<Option<i64>, String> {
+    match take_opt(args, flag)? {
+        Some(v) => v.trim().replace(',', "").parse::<i64>().map(Some).map_err(|_| format!("{flag} must be a whole number, got '{v}'")),
+        None => Ok(None),
+    }
+}
+
+fn is_day(s: &str) -> bool {
+    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok() && s.len() == 10
+}
+
+fn take_day(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, String> {
+    match take_opt(args, flag)? {
+        Some(v) if is_day(&v) => Ok(Some(v)),
+        Some(v) => Err(format!("{flag} must be YYYY-MM-DD, got '{v}'")),
+        None => Ok(None),
+    }
+}
+
+fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+/// Default database path, matching Tauri's app_data_dir() for identifier com.perch.app.
+pub fn default_db_path() -> PathBuf {
+    if let Ok(p) = std::env::var("PERCH_DB_PATH") {
+        if !p.trim().is_empty() {
+            return PathBuf::from(p);
+        }
+    }
+    let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
+    if cfg!(target_os = "macos") {
+        home.join("Library").join("Application Support").join("com.perch.app").join("perch.db")
+    } else if cfg!(target_os = "windows") {
+        std::env::var("APPDATA").map(PathBuf::from).unwrap_or(home).join("com.perch.app").join("perch.db")
+    } else {
+        std::env::var("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| home.join(".local").join("share"))
+            .join("com.perch.app")
+            .join("perch.db")
+    }
+}
+
+fn active_plan(conn: &Connection) -> Result<Option<Value>, String> {
+    let plans = db::list(conn, "growth_plans")?;
+    Ok(plans.iter().find(|p| p["is_active"].as_i64() == Some(1)).cloned().or_else(|| plans.last().cloned()))
+}
+
+fn plan_milestones(conn: &Connection, plan_id: i64) -> Result<Vec<Value>, String> {
+    let mut rows: Vec<Value> = db::list(conn, "plan_milestones")?
+        .into_iter()
+        .filter(|m| m["plan_id"].as_i64() == Some(plan_id))
+        .collect();
+    rows.sort_by_key(|m| (m["sort_order"].as_i64().unwrap_or(0), m["week_number"].as_i64().unwrap_or(0), m["id"].as_i64().unwrap_or(0)));
+    Ok(rows)
+}
+
+fn latest_followers(conn: &Connection, fallback: i64) -> Result<i64, String> {
+    let mut rows: Vec<(String, i64)> = db::list(conn, "daily_metrics")?
+        .into_iter()
+        .filter_map(|d| Some((d["day"].as_str()?.to_string(), d["followers"].as_i64()?)))
+        .collect();
+    rows.sort();
+    Ok(rows.last().map(|r| r.1).unwrap_or(fallback))
+}
+
+/// Local calendar day of an RFC3339 / ISO timestamp, matching the GUI's localDay().
+fn local_day_of(ts: &str) -> Option<String> {
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts) {
+        return Some(dt.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string());
+    }
+    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(ts, "%Y-%m-%dT%H:%M:%S") {
+        return Some(dt.format("%Y-%m-%d").to_string());
+    }
+    ts.get(0..10).filter(|d| is_day(d)).map(|d| d.to_string())
+}
+
+fn plan_day(plan: &Value, day: &str) -> i64 {
+    let start = plan["start_date"].as_str().and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+    let d = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok();
+    match (start, d) {
+        (Some(s), Some(d)) => ((d - s).num_days() + 1).max(0),
+        _ => 1,
+    }
+}
+
+fn s(v: &Value) -> String {
+    match v {
+        Value::String(x) => x.clone(),
+        Value::Null => "-".into(),
+        other => other.to_string(),
+    }
+}
+
+fn mark(done: bool) -> &'static str {
+    if done { "[x]" } else { "[ ]" }
+}
+
+struct Out {
+    json: Value,
+    text: String,
+}
+
+fn milestones_text(ms: &[Value]) -> String {
+    if ms.is_empty() {
+        return "  (no milestones)\n".into();
+    }
+    ms.iter()
+        .map(|m| {
+            let tf = m["target_followers"].as_i64().map(|n| format!(" (target {n})")).unwrap_or_default();
+            format!(
+                "  {} #{:<3} W{:<2} {:<12} {}{}\n",
+                mark(m["done"].as_i64() == Some(1)),
+                m["id"].as_i64().unwrap_or(0),
+                m["week_number"].as_i64().unwrap_or(0),
+                s(&m["phase"]),
+                s(&m["title"]),
+                tf
+            )
+        })
+        .collect()
+}
+
+fn status(conn: &Connection, path: &str) -> Result<Out, String> {
+    let plan = active_plan(conn)?;
+    let drafts = db::list(conn, "drafts")?;
+    let day = today();
+    let mut by_status = Map::new();
+    for d in &drafts {
+        let k = s(&d["status"]);
+        let n = by_status.get(&k).and_then(|v| v.as_i64()).unwrap_or(0) + 1;
+        by_status.insert(k, json!(n));
+    }
+    let (plan_json, ms_done, ms_total, followers) = match &plan {
+        Some(p) => {
+            let id = p["id"].as_i64().unwrap_or(0);
+            let ms = plan_milestones(conn, id)?;
+            let done = ms.iter().filter(|m| m["done"].as_i64() == Some(1)).count();
+            let f = latest_followers(conn, p["start_followers"].as_i64().unwrap_or(0))?;
+            (json!(p), done, ms.len(), Some(f))
+        }
+        None => (Value::Null, 0, 0, latest_followers(conn, 0).ok().filter(|f| *f > 0)),
+    };
+    let checklist = checklist_items(conn, &day)?;
+    let c_done = checklist.iter().filter(|c| c["done"].as_bool() == Some(true)).count();
+    let text = {
+        let mut t = String::new();
+        match &plan {
+            Some(p) => {
+                t.push_str(&format!("Active plan: {} (@{})\n", s(&p["name"]), s(&p["handle"])));
+                t.push_str(&format!(
+                    "Followers:   {} / {} (start {})\n",
+                    followers.unwrap_or(0),
+                    p["target_followers"].as_i64().unwrap_or(0),
+                    p["start_followers"].as_i64().unwrap_or(0)
+                ));
+                t.push_str(&format!("Day:         {} of {}\n", plan_day(p, &day), p["target_days"].as_i64().unwrap_or(0)));
+            }
+            None => {
+                t.push_str("Active plan: (none - import one with: perch-cli plan import <file.json>)\n");
+                if let Some(f) = followers {
+                    t.push_str(&format!("Followers:   {f}\n"));
+                }
+            }
+        }
+        t.push_str(&format!("Milestones:  {ms_done}/{ms_total} done\n"));
+        t.push_str(&format!("Checklist:   {c_done}/{} done today ({day})\n", checklist.len()));
+        t.push_str(&format!("Drafts:      {} total {}\n", drafts.len(), Value::Object(by_status.clone())));
+        t.push_str(&format!("Database:    {path}\n"));
+        t
+    };
+    Ok(Out {
+        json: json!({
+            "db_path": path,
+            "date": day,
+            "active_plan": plan_json,
+            "followers_current": followers,
+            "followers_target": plan.as_ref().map(|p| p["target_followers"].clone()),
+            "milestones": { "done": ms_done, "total": ms_total },
+            "checklist": { "done": c_done, "total": checklist.len(), "items": checklist },
+            "drafts": { "total": drafts.len(), "by_status": by_status },
+        }),
+        text,
+    })
+}
+
+fn plan_show(conn: &Connection) -> Result<Out, String> {
+    let plan = active_plan(conn)?.ok_or("no growth plan yet - run: perch-cli plan import <file.json>")?;
+    let id = plan["id"].as_i64().unwrap_or(0);
+    let ms = plan_milestones(conn, id)?;
+    let followers = latest_followers(conn, plan["start_followers"].as_i64().unwrap_or(0))?;
+    let pillars: Vec<String> = plan["pillars_json"]
+        .as_str()
+        .and_then(|p| serde_json::from_str::<Value>(p).ok())
+        .and_then(|v| v.as_array().map(|a| a.iter().map(|p| s(&p["name"])).collect()))
+        .unwrap_or_default();
+    let text = format!(
+        "{} (@{}){}\nGoal: {} -> {} followers in {} days (start {})\nDaily: {} originals, reply cap {}\nFollowers now: {}\nPillars: {}\nMilestones:\n{}",
+        s(&plan["name"]),
+        s(&plan["handle"]),
+        if plan["is_active"].as_i64() == Some(1) { " [active]" } else { "" },
+        plan["start_followers"].as_i64().unwrap_or(0),
+        plan["target_followers"].as_i64().unwrap_or(0),
+        plan["target_days"].as_i64().unwrap_or(0),
+        s(&plan["start_date"]),
+        plan["daily_post_target"].as_i64().unwrap_or(0),
+        plan["daily_reply_cap"].as_i64().unwrap_or(0),
+        followers,
+        if pillars.is_empty() { "-".to_string() } else { pillars.join(", ") },
+        milestones_text(&ms)
+    );
+    Ok(Out { json: json!({ "plan": plan, "followers_current": followers, "milestones": ms }), text })
+}
+
+fn plan_import(conn: &Connection, args: &[String]) -> Result<Out, String> {
+    let file = args.first().ok_or("usage: perch-cli plan import <file.json>")?;
+    let raw = if file == "-" {
+        use std::io::Read;
+        let mut buf = String::new();
+        std::io::stdin().read_to_string(&mut buf).map_err(|e| e.to_string())?;
+        buf
+    } else {
+        std::fs::read_to_string(file).map_err(|e| format!("cannot read {file}: {e}"))?
+    };
+    let bundle: Value = serde_json::from_str(&raw).map_err(|e| format!("invalid JSON in {file}: {e}"))?;
+    let res = plans::import_bundle(conn, &bundle)?;
+    let text = format!(
+        "Imported '{}' as the active plan (id {}). Milestones: {}, voice samples added: {}, scout queries added: {}.\n",
+        s(&res["plan"]["name"]),
+        res["plan"]["id"],
+        res["milestones"],
+        res["voice_samples_added"],
+        res["scout_queries_added"]
+    );
+    Ok(Out { json: res, text })
+}
+
+fn milestone_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out, String> {
+    match sub {
+        "list" => {
+            let plan = active_plan(conn)?.ok_or("no growth plan yet")?;
+            let ms = plan_milestones(conn, plan["id"].as_i64().unwrap_or(0))?;
+            let text = format!("Milestones for {}:\n{}", s(&plan["name"]), milestones_text(&ms));
+            Ok(Out { json: json!(ms), text })
+        }
+        "add" => {
+            let target_followers = take_int(&mut args, "--target-followers")?;
+            let target_date = take_day(&mut args, "--target-date")?;
+            let week = take_int(&mut args, "--week")?;
+            let phase = take_opt(&mut args, "--phase")?;
+            let description = take_opt(&mut args, "--description")?;
+            let title = args.join(" ").trim().to_string();
+            if title.is_empty() {
+                return Err("usage: perch-cli milestone add <title> [--target-followers N] [--target-date YYYY-MM-DD]".into());
+            }
+            let plan = active_plan(conn)?.ok_or("no active growth plan - import or create a plan first")?;
+            let plan_id = plan["id"].as_i64().unwrap_or(0);
+            let existing = plan_milestones(conn, plan_id)?;
+            let week = week.unwrap_or_else(|| existing.iter().filter_map(|m| m["week_number"].as_i64()).max().unwrap_or(0) + 1);
+            let sort = existing.iter().filter_map(|m| m["sort_order"].as_i64()).max().map(|n| n + 1).unwrap_or(0);
+            let phase = phase.unwrap_or_else(|| plans::default_phase(week));
+            // plan_milestones has no date column, so a target date is kept in the description.
+            let mut desc = description.unwrap_or_default();
+            if let Some(d) = &target_date {
+                if !desc.is_empty() {
+                    desc.push(' ');
+                }
+                desc.push_str(&format!("(Target date: {d})"));
+            }
+            let mut row = Map::new();
+            row.insert("plan_id".into(), json!(plan_id));
+            row.insert("phase".into(), json!(phase));
+            row.insert("week_number".into(), json!(week));
+            row.insert("title".into(), json!(title));
+            row.insert("description".into(), json!(desc));
+            row.insert("target_followers".into(), target_followers.map(|n| json!(n)).unwrap_or(Value::Null));
+            row.insert("done".into(), json!(0));
+            row.insert("sort_order".into(), json!(sort));
+            let saved = db::upsert(conn, "plan_milestones", &row)?;
+            let text = format!("Added milestone #{}: {}\n", saved["id"], s(&saved["title"]));
+            Ok(Out { json: saved, text })
+        }
+        "done" | "undone" => {
+            let id: i64 = args.first().ok_or_else(|| format!("usage: perch-cli milestone {sub} <id>"))?.trim_start_matches('#').parse().map_err(|_| "milestone id must be a number".to_string())?;
+            set_milestone_done(conn, id, sub == "done")
+        }
+        other => Err(format!("unknown milestone command '{other}' (list, add, done, undone)")),
+    }
+}
+
+fn set_milestone_done(conn: &Connection, id: i64, done: bool) -> Result<Out, String> {
+    if db::get(conn, "plan_milestones", id)?.is_none() {
+        return Err(format!("milestone #{id} not found"));
+    }
+    let mut row = Map::new();
+    row.insert("id".into(), json!(id));
+    row.insert("done".into(), json!(if done { 1 } else { 0 }));
+    let saved = db::upsert(conn, "plan_milestones", &row)?;
+    let text = format!("{} milestone #{}: {}\n", if done { "Checked" } else { "Unchecked" }, id, s(&saved["title"]));
+    Ok(Out { json: saved, text })
+}
+
+/// Today's Plan checklist, computed exactly like the GUI's 00 Plan dashboard.
+fn checklist_items(conn: &Connection, day: &str) -> Result<Vec<Value>, String> {
+    let plan = active_plan(conn)?;
+    let posts = db::list(conn, "published_posts")?;
+    let daily = db::list(conn, "daily_metrics")?;
+    let post_target = plan.as_ref().and_then(|p| p["daily_post_target"].as_i64()).unwrap_or(2);
+    let reply_cap = plan.as_ref().and_then(|p| p["daily_reply_cap"].as_i64()).unwrap_or(80);
+    let originals = posts.iter().filter(|p| p["published_at"].as_str().and_then(local_day_of).as_deref() == Some(day)).count() as i64;
+    let replies = daily.iter().find(|d| d["day"].as_str() == Some(day)).and_then(|d| d["replies_sent"].as_i64()).unwrap_or(0);
+
+    // Spacing: safe when the most recent post is at least 4 hours before the end of the
+    // requested day (for today, before now).
+    let is_today = day == today();
+    let reference = if is_today {
+        chrono::Utc::now().timestamp_millis()
+    } else {
+        chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+            .ok()
+            .and_then(|d| d.succ_opt())
+            .and_then(|d| d.and_hms_opt(0, 0, 0))
+            .and_then(|dt| dt.and_local_timezone(chrono::Local).single())
+            .map(|dt| dt.timestamp_millis())
+            .unwrap_or_else(|| chrono::Utc::now().timestamp_millis())
+    };
+    let last = posts
+        .iter()
+        .filter_map(|p| p["published_at"].as_str())
+        .filter_map(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok().map(|d| d.timestamp_millis()))
+        .filter(|t| *t <= reference)
+        .max();
+    let spacing_safe = last.map(|t| reference - t >= 4 * 3_600_000).unwrap_or(true);
+
+    let mut items = vec![
+        json!({ "key": "originals", "label": format!("Publish {post_target} standalone original{}", if post_target == 1 { "" } else { "s" }), "done": originals >= post_target, "detail": format!("{originals} / {post_target} posted"), "checkable": false }),
+        json!({ "key": "spacing", "label": "Keep 4+ hours between posts", "done": spacing_safe, "detail": if spacing_safe { "Spacing is clear" } else { "Wait for the 4-hour spacing window" }, "checkable": false }),
+        json!({ "key": "replies", "label": format!("Stay under {reply_cap} replies"), "done": replies < reply_cap, "detail": format!("{replies} / {reply_cap} replies"), "checkable": false }),
+    ];
+    if let Some(p) = &plan {
+        let week = (plan_day(p, day).max(1) + 6) / 7;
+        let ms = plan_milestones(conn, p["id"].as_i64().unwrap_or(0))?;
+        if let Some(m) = ms.iter().find(|m| m["week_number"].as_i64() == Some(week)) {
+            let id = m["id"].as_i64().unwrap_or(0);
+            items.push(json!({ "key": format!("milestone:{id}"), "milestone_id": id, "label": format!("Week {week}: {}", s(&m["title"])), "done": m["done"].as_i64() == Some(1), "detail": s(&m["description"]), "checkable": true }));
+        }
+    }
+    Ok(items)
+}
+
+fn checklist_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out, String> {
+    match sub {
+        "list" => {
+            let day = take_day(&mut args, "--date")?.unwrap_or_else(today);
+            let items = checklist_items(conn, &day)?;
+            let mut text = format!("Today's Plan checklist for {day}:\n");
+            for it in &items {
+                text.push_str(&format!("  {} {:<14} {} - {}\n", mark(it["done"].as_bool() == Some(true)), s(&it["key"]), s(&it["label"]), s(&it["detail"])));
+            }
+            Ok(Out { json: json!({ "date": day, "items": items }), text })
+        }
+        "check" | "uncheck" => {
+            let key = args.first().ok_or_else(|| format!("usage: perch-cli checklist {sub} <milestone:ID|week|ID>"))?.clone();
+            let done = sub == "check";
+            let id: i64 = if key == "week" {
+                let day = today();
+                let items = checklist_items(conn, &day)?;
+                items.iter().find_map(|i| i["milestone_id"].as_i64()).ok_or("no milestone for this week")?
+            } else if let Some(rest) = key.strip_prefix("milestone:") {
+                rest.parse().map_err(|_| format!("bad milestone key '{key}'"))?
+            } else if let Ok(n) = key.trim_start_matches('#').parse::<i64>() {
+                n
+            } else if ["originals", "spacing", "replies"].contains(&key.as_str()) {
+                return Err(format!(
+                    "'{key}' is computed by Perch (from published posts and daily metrics) and cannot be checked directly. Log data with: perch-cli metrics log --replies N"
+                ));
+            } else {
+                return Err(format!("unknown checklist item '{key}'"));
+            };
+            set_milestone_done(conn, id, done)
+        }
+        other => Err(format!("unknown checklist command '{other}' (list, check, uncheck)")),
+    }
+}
+
+fn draft_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out, String> {
+    match sub {
+        "list" => {
+            let status = take_opt(&mut args, "--status")?;
+            let rows: Vec<Value> = db::list(conn, "drafts")?
+                .into_iter()
+                .filter(|d| status.as_deref().map(|st| d["status"].as_str() == Some(st)).unwrap_or(true))
+                .collect();
+            let mut text = format!("{} draft{}\n", rows.len(), if rows.len() == 1 { "" } else { "s" });
+            for d in &rows {
+                let body = s(&d["body"]).replace('\n', " ");
+                let short: String = body.chars().take(80).collect();
+                text.push_str(&format!("  #{:<4} {:<9} {:<18} {}\n", d["id"].as_i64().unwrap_or(0), s(&d["status"]), d["angle"].as_str().unwrap_or(""), short));
+            }
+            Ok(Out { json: json!(rows), text })
+        }
+        "add" => {
+            let text_arg = take_opt(&mut args, "--text")?.or_else(|| if args.is_empty() { None } else { Some(args.join(" ")) });
+            let pillar = take_opt(&mut args, "--pillar")?;
+            let kind = take_opt(&mut args, "--kind")?;
+            let status = take_opt(&mut args, "--status")?.unwrap_or_else(|| "draft".into());
+            let planned = take_opt(&mut args, "--planned-at")?;
+            let body = text_arg.ok_or("usage: perch-cli draft add --text \"...\" [--pillar P] [--kind K] [--status S]")?;
+            if body.trim().is_empty() {
+                return Err("draft text is empty".into());
+            }
+            if !["draft", "ready", "published"].contains(&status.as_str()) {
+                return Err(format!("--status must be draft, ready, or published, got '{status}'"));
+            }
+            // Studio stores a pillar selection as angle "pillar:<name>"; otherwise angle is the post kind.
+            let angle = match (&pillar, &kind) {
+                (Some(p), _) => Some(format!("pillar:{}", p.trim())),
+                (None, Some(k)) => Some(k.trim().to_string()),
+                _ => None,
+            };
+            let ts = now();
+            let mut row = Map::new();
+            row.insert("profile_id".into(), json!(1));
+            row.insert("body".into(), json!(body));
+            row.insert("angle".into(), angle.map(Value::String).unwrap_or(Value::Null));
+            row.insert("status".into(), json!(status));
+            row.insert("planned_at".into(), planned.map(Value::String).unwrap_or(Value::Null));
+            row.insert("created_at".into(), json!(ts));
+            row.insert("updated_at".into(), json!(ts));
+            let saved = db::upsert(conn, "drafts", &row)?;
+            let text = format!("Added draft #{} ({})\n", saved["id"], s(&saved["status"]));
+            Ok(Out { json: saved, text })
+        }
+        other => Err(format!("unknown draft command '{other}' (list, add)")),
+    }
+}
+
+fn metrics_log(conn: &Connection, mut args: Vec<String>) -> Result<Out, String> {
+    let day = take_day(&mut args, "--date")?.unwrap_or_else(today);
+    let followers = take_int(&mut args, "--followers")?;
+    let replies = take_int(&mut args, "--replies")?;
+    let originals = take_int(&mut args, "--originals")?;
+    if followers.is_none() && replies.is_none() && originals.is_none() {
+        return Err("usage: perch-cli metrics log [--date YYYY-MM-DD] [--followers N] [--replies N] [--originals N]".into());
+    }
+    if !args.is_empty() {
+        return Err(format!("unexpected argument '{}'", args[0]));
+    }
+    let existing = db::list(conn, "daily_metrics")?.into_iter().find(|d| d["day"].as_str() == Some(day.as_str()));
+    let mut row = Map::new();
+    match &existing {
+        Some(e) => {
+            row.insert("id".into(), e["id"].clone());
+        }
+        None => {
+            row.insert("profile_id".into(), json!(1));
+            row.insert("day".into(), json!(day));
+            row.insert("replies_sent".into(), json!(0));
+            row.insert("originals_posted".into(), json!(0));
+        }
+    }
+    if let Some(f) = followers {
+        row.insert("followers".into(), json!(f));
+    }
+    if let Some(r) = replies {
+        row.insert("replies_sent".into(), json!(r.max(0)));
+    }
+    if let Some(o) = originals {
+        row.insert("originals_posted".into(), json!(o.max(0)));
+    }
+    let saved = db::upsert(conn, "daily_metrics", &row)?;
+    let text = format!(
+        "Logged {}: followers {}, replies {}, originals {}\n",
+        day,
+        s(&saved["followers"]),
+        s(&saved["replies_sent"]),
+        s(&saved["originals_posted"])
+    );
+    Ok(Out { json: saved, text })
+}
+
+fn metrics_cmd(conn: &Connection, sub: &str, args: Vec<String>) -> Result<Out, String> {
+    match sub {
+        "log" | "snapshot" | "add" => metrics_log(conn, args),
+        "list" => {
+            let rows = db::list(conn, "daily_metrics")?;
+            let mut text = String::from("Daily metrics:\n");
+            for d in &rows {
+                text.push_str(&format!("  {}  followers {:<8} replies {:<4} originals {}\n", s(&d["day"]), s(&d["followers"]), s(&d["replies_sent"]), s(&d["originals_posted"])));
+            }
+            Ok(Out { json: json!(rows), text })
+        }
+        other => Err(format!("unknown metrics command '{other}' (log, list)")),
+    }
+}
+
+/// Runs one CLI invocation. Returns (stdout, exit_code).
+pub fn run_cli(argv: &[String]) -> (String, i32) {
+    let args = match split_args(argv) {
+        Ok(a) => a,
+        Err(e) => return (format!("error: {e}\n"), 2),
+    };
+    let path = args.db.clone().map(PathBuf::from).unwrap_or_else(default_db_path);
+    let path_str = path.to_string_lossy().into_owned();
+    let rest = args.rest;
+    let cmd = rest.first().map(|s| s.as_str()).unwrap_or("help");
+    if matches!(cmd, "help" | "--help" | "-h") {
+        return (HELP.to_string(), 0);
+    }
+    if cmd == "--version" || cmd == "version" {
+        return (format!("perch-cli {}\n", env!("CARGO_PKG_VERSION")), 0);
+    }
+    if cmd == "db-path" {
+        let out = if args.json { json!({ "db_path": path_str }).to_string() + "\n" } else { path_str + "\n" };
+        return (out, 0);
+    }
+    let result = (|| -> Result<Out, String> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+            }
+        }
+        let conn = db::open(&path).map_err(|e| format!("cannot open {path_str}: {e}"))?;
+        let tail: Vec<String> = rest.iter().skip(1).cloned().collect();
+        match cmd {
+            "status" => status(&conn, &path_str),
+            "plan" => match tail.first().map(|s| s.as_str()) {
+                Some("import") => plan_import(&conn, &tail[1..]),
+                Some("show") | None => plan_show(&conn),
+                Some(o) => Err(format!("unknown plan command '{o}' (import, show)")),
+            },
+            "milestone" | "milestones" => milestone_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
+            "checklist" => checklist_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
+            "draft" | "drafts" => draft_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
+            "metrics" => metrics_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
+            "snapshot" => metrics_log(&conn, tail),
+            other => Err(format!("unknown command '{other}'. Run perch-cli help.")),
+        }
+    })();
+    match result {
+        Ok(out) => {
+            if args.json {
+                (serde_json::to_string_pretty(&out.json).unwrap_or_default() + "\n", 0)
+            } else {
+                (out.text, 0)
+            }
+        }
+        Err(e) => {
+            if args.json {
+                (json!({ "error": e }).to_string() + "\n", 1)
+            } else {
+                (format!("error: {e}\n"), 1)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_db(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("perch-cli-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("perch.db");
+        let _ = std::fs::remove_file(&p);
+        p
+    }
+
+    fn run(db: &PathBuf, args: &[&str]) -> (Value, i32) {
+        let mut argv: Vec<String> = vec!["--db".into(), db.to_string_lossy().into_owned(), "--json".into()];
+        argv.extend(args.iter().map(|a| a.to_string()));
+        let (out, code) = run_cli(&argv);
+        (serde_json::from_str(&out).unwrap_or(Value::String(out)), code)
+    }
+
+    fn bundle_file(db: &PathBuf) -> PathBuf {
+        let p = db.with_file_name("plan.json");
+        std::fs::write(
+            &p,
+            json!({
+                "schema": "perch.plan.v1",
+                "plan": { "name": "CLI plan", "handle": "@cli", "start_date": "2026-12-01", "target_days": 90, "start_followers": 100, "target_followers": 10000, "daily_post_target": 2, "daily_reply_cap": 80 },
+                "milestones": [ { "week_number": 1, "title": "Week 1" }, { "week_number": 4, "title": "Week 4", "done": true } ],
+                "voice_samples": ["voice"],
+                "scout_queries": ["ai"]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        p
+    }
+
+    #[test]
+    fn plan_import_status_and_show() {
+        let dbp = temp_db("import");
+        let f = bundle_file(&dbp);
+        let (r, c) = run(&dbp, &["plan", "import", f.to_str().unwrap()]);
+        assert_eq!(c, 0, "{r}");
+        assert_eq!(r["plan"]["is_active"], 1);
+        assert_eq!(r["milestones"], 2);
+        let (r2, _) = run(&dbp, &["plan", "import", f.to_str().unwrap()]);
+        assert_eq!(r2["plan"]["is_active"], 1);
+        let conn = db::open(&dbp).unwrap();
+        let active = db::list(&conn, "growth_plans").unwrap().iter().filter(|p| p["is_active"] == 1).count();
+        assert_eq!(active, 1, "older plans are deactivated");
+        drop(conn);
+
+        let (st, c) = run(&dbp, &["status"]);
+        assert_eq!(c, 0, "{st}");
+        assert_eq!(st["active_plan"]["name"], "CLI plan");
+        assert_eq!(st["followers_current"], 100);
+        assert_eq!(st["milestones"]["done"], 1);
+        assert_eq!(st["milestones"]["total"], 2);
+        assert_eq!(st["db_path"], dbp.to_string_lossy().into_owned());
+
+        let (show, c) = run(&dbp, &["plan", "show"]);
+        assert_eq!(c, 0);
+        assert_eq!(show["milestones"].as_array().unwrap().len(), 2);
+
+        let (bad, c) = run(&dbp, &["plan", "import", "/nonexistent/plan.json"]);
+        assert_eq!(c, 1);
+        assert!(bad["error"].as_str().unwrap().contains("cannot read"));
+        let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
+    }
+
+    #[test]
+    fn milestones_and_checklist() {
+        let dbp = temp_db("milestone");
+        let f = bundle_file(&dbp);
+        run(&dbp, &["plan", "import", f.to_str().unwrap()]);
+        let (m, c) = run(&dbp, &["milestone", "add", "Hit", "2k", "--target-followers", "2000", "--target-date", "2027-01-15", "--week", "6"]);
+        assert_eq!(c, 0, "{m}");
+        assert_eq!(m["title"], "Hit 2k");
+        assert_eq!(m["target_followers"], 2000);
+        assert_eq!(m["week_number"], 6);
+        assert!(m["description"].as_str().unwrap().contains("2027-01-15"));
+        let id = m["id"].as_i64().unwrap();
+
+        let (d, c) = run(&dbp, &["milestone", "done", &id.to_string()]);
+        assert_eq!(c, 0);
+        assert_eq!(d["done"], 1);
+        let (u, _) = run(&dbp, &["checklist", "uncheck", &format!("milestone:{id}")]);
+        assert_eq!(u["done"], 0);
+        let (k, _) = run(&dbp, &["checklist", "check", &id.to_string()]);
+        assert_eq!(k["done"], 1);
+        let (_, c) = run(&dbp, &["milestone", "done", "9999"]);
+        assert_eq!(c, 1);
+
+        let (list, c) = run(&dbp, &["milestone", "list"]);
+        assert_eq!(c, 0);
+        assert_eq!(list.as_array().unwrap().len(), 3);
+
+        let (cl, c) = run(&dbp, &["checklist", "list", "--date", "2026-12-02"]);
+        assert_eq!(c, 0, "{cl}");
+        let items = cl["items"].as_array().unwrap();
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[3]["label"], "Week 1: Week 1");
+        let (e, c) = run(&dbp, &["checklist", "check", "originals"]);
+        assert_eq!(c, 1);
+        assert!(e["error"].as_str().unwrap().contains("computed"));
+        let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
+    }
+
+    #[test]
+    fn drafts_and_metrics() {
+        let dbp = temp_db("drafts");
+        let (d, c) = run(&dbp, &["draft", "add", "--text", "Hello from the CLI", "--pillar", "Build", "--status", "ready"]);
+        assert_eq!(c, 0, "{d}");
+        assert_eq!(d["angle"], "pillar:Build");
+        assert_eq!(d["status"], "ready");
+        let (d2, c) = run(&dbp, &["draft", "add", "--text", "Quote idea", "--kind", "quote"]);
+        assert_eq!(c, 0);
+        assert_eq!(d2["angle"], "quote");
+        assert_eq!(d2["status"], "draft");
+        let (_, c) = run(&dbp, &["draft", "add", "--text", "x", "--status", "bogus"]);
+        assert_eq!(c, 1);
+        let (l, _) = run(&dbp, &["draft", "list", "--status", "ready"]);
+        assert_eq!(l.as_array().unwrap().len(), 1);
+        let (l, _) = run(&dbp, &["draft", "list"]);
+        assert_eq!(l.as_array().unwrap().len(), 2);
+
+        let (m, c) = run(&dbp, &["metrics", "log", "--date", "2026-12-20", "--followers", "1,250", "--replies", "12"]);
+        assert_eq!(c, 0, "{m}");
+        assert_eq!(m["followers"], 1250);
+        let (m, c) = run(&dbp, &["snapshot", "--date", "2026-12-20", "--originals", "2"]);
+        assert_eq!(c, 0);
+        assert_eq!(m["followers"], 1250, "partial log keeps earlier values");
+        assert_eq!(m["originals_posted"], 2);
+        let (l, _) = run(&dbp, &["metrics", "list"]);
+        assert_eq!(l.as_array().unwrap().len(), 1);
+        let (st, _) = run(&dbp, &["status"]);
+        assert_eq!(st["followers_current"], 1250);
+        assert_eq!(st["drafts"]["total"], 2);
+
+        let (out, code) = run_cli(&["--db".into(), dbp.to_string_lossy().into_owned(), "status".into()]);
+        assert_eq!(code, 0);
+        assert!(out.contains("Followers:   1250"));
+        let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
+    }
+
+    #[test]
+    fn db_path_and_help() {
+        let (out, code) = run_cli(&["--db".into(), "/tmp/custom.db".into(), "db-path".into()]);
+        assert_eq!(code, 0);
+        assert_eq!(out.trim(), "/tmp/custom.db");
+        let (out, code) = run_cli(&["help".into()]);
+        assert_eq!(code, 0);
+        assert!(out.contains("plan import"));
+        let (_, code) = run_cli(&["nope".into(), "--db".into(), temp_db("nope").to_string_lossy().into_owned()]);
+        assert_eq!(code, 1);
+    }
+}

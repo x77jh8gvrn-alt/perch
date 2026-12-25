@@ -66,6 +66,19 @@ fn columns(table: &str) -> Result<&'static [&'static str], String> {
         .ok_or_else(|| format!("unknown table: {table}"))
 }
 
+/// PRAGMA data_version changes on a connection whenever a *different* connection
+/// (including another process such as perch-cli) commits a write.
+pub fn data_version(conn: &Connection) -> Result<i64, String> {
+    conn.query_row("PRAGMA data_version", [], |r| r.get(0)).map_err(|e| e.to_string())
+}
+
+/// Opens a connection used only to watch for external commits.
+pub fn open_watcher(path: &std::path::Path) -> Result<Connection, String> {
+    let conn = Connection::open(path).map_err(|e| e.to_string())?;
+    conn.busy_timeout(std::time::Duration::from_millis(5000)).map_err(|e| e.to_string())?;
+    Ok(conn)
+}
+
 pub fn open(path: &std::path::Path) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|e| e.to_string())?;
     init(&conn)?;
@@ -73,7 +86,10 @@ pub fn open(path: &std::path::Path) -> Result<Connection, String> {
 }
 
 pub fn init(conn: &Connection) -> Result<(), String> {
-    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")
+    // WAL lets the GUI and the perch-cli agent bridge read and write the same file
+    // concurrently; busy_timeout makes a writer wait instead of failing with SQLITE_BUSY.
+    conn.busy_timeout(std::time::Duration::from_millis(5000)).map_err(|e| e.to_string())?;
+    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;")
         .map_err(|e| e.to_string())?;
     conn.execute_batch(MIGRATION).map_err(|e| e.to_string())?;
     // v0.2 migration: additive only (CREATE TABLE IF NOT EXISTS), so v0.1 databases keep their data.
@@ -284,6 +300,48 @@ mod tests {
         assert_eq!(list(&conn, "drafts").unwrap().len(), 1);
         assert!(list(&conn, "growth_plans").unwrap().is_empty());
         assert!(list(&conn, "plan_milestones").unwrap().is_empty());
+    }
+
+    fn temp_db(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("perch-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("perch.db");
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    #[test]
+    fn file_database_uses_wal_and_busy_timeout() {
+        let path = temp_db("wal-test");
+        let conn = open(&path).unwrap();
+        let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+        assert_eq!(mode.to_lowercase(), "wal");
+        let timeout: i64 = conn.query_row("PRAGMA busy_timeout", [], |r| r.get(0)).unwrap();
+        assert_eq!(timeout, 5000);
+        let fk: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
+        assert_eq!(fk, 1);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn data_version_changes_only_for_other_connections() {
+        let path = temp_db("dv-test");
+        let app = open(&path).unwrap();
+        let watcher = open_watcher(&path).unwrap();
+        let before = data_version(&watcher).unwrap();
+        app.execute("INSERT INTO drafts (body, created_at, updated_at) VALUES ('from app', 'x', 'x')", []).unwrap();
+        let after_app = data_version(&watcher).unwrap();
+        assert_ne!(before, after_app, "a commit from the app connection is visible to the watcher");
+        let cli = open(&path).unwrap();
+        cli.execute("INSERT INTO drafts (body, created_at, updated_at) VALUES ('from cli', 'x', 'x')", []).unwrap();
+        assert_ne!(after_app, data_version(&watcher).unwrap(), "a commit from another connection is detected");
+        let stable = data_version(&watcher).unwrap();
+        assert_eq!(stable, data_version(&watcher).unwrap(), "no change without a commit");
+        drop(app);
+        drop(cli);
+        drop(watcher);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
