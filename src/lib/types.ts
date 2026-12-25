@@ -47,6 +47,42 @@ export interface ScoutItem {
   original_angle?: string;
 }
 
+/** Recurring weekly slot in local time. weekday: 0 = Monday ... 6 = Sunday, the same as in SQLite and perch-cli. */
+export interface PostingSlot {
+  id: string;
+  weekday: number;
+  time_hhmm: string;
+  label: string;
+  pillar: string;
+  enabled: number;
+  created_at: string;
+}
+
+export type RadarKind = "audition_reply" | "high_leverage" | "why_queue";
+export type RadarStatus = "open" | "resolved" | "saved" | "converted";
+
+/** Something to reply to. post_url and post_id are empty for free-form "Why?" replies. */
+export interface RadarItem {
+  id: string;
+  kind: RadarKind;
+  author_handle: string;
+  /** 0 when unknown. */
+  author_followers: number;
+  post_url: string;
+  post_id: string;
+  excerpt: string;
+  suggested_angle: string;
+  status: RadarStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Days that never break the posting streak, as YYYY-MM-DD, both included. */
+export interface StreakPause {
+  start: string;
+  end: string;
+}
+
 export type IdeaStatus = "idea" | "drafting" | "ready" | "posted";
 export type IdeaSource = "manual" | "scout" | "rss" | "reply" | "measure" | "quick-capture";
 

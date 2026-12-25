@@ -1,4 +1,4 @@
-import type { Draft, FeedItem, Idea, IdeaSource, IdeaStatus, ScoutItem } from "./types";
+import type { Draft, FeedItem, Idea, IdeaSource, IdeaStatus, RadarItem, ScoutItem } from "./types";
 import { parseXPostUrl } from "./channels/xRules";
 import { listIdeas, updateIdeaStatus, upsertIdea, upsertRow } from "./storage";
 
@@ -90,6 +90,18 @@ export function ideaFromScout(item: Pick<ScoutItem, "body" | "author" | "url" | 
   };
 }
 
+export function ideaFromRadar(item: Pick<RadarItem, "excerpt" | "author_handle" | "post_url" | "suggested_angle">, pillar = ""): IdeaInput {
+  const { title, rest } = splitTitle(item.excerpt);
+  return {
+    title,
+    notes: joinNotes(rest, item.author_handle ? "Reply to " + item.author_handle : "", item.suggested_angle ? "Angle: " + item.suggested_angle : ""),
+    pillar,
+    source: "reply",
+    source_url: item.post_url,
+    status: "idea",
+  };
+}
+
 export interface IdeaFilter {
   pillar: string;
   source: IdeaSource | "all";
@@ -123,11 +135,11 @@ export function linkedDraft<T extends { id: number }>(idea: Idea, drafts: T[]): 
 }
 
 /**
- * Opening text for a draft. Your own ideas start with title and notes. For Scout and RSS ideas the
+ * Opening text for a draft. Your own ideas start with title and notes. For Scout, RSS and Reply ideas the
  * notes hold research about someone else's post or article, so they stay out of the post itself.
  */
 function draftBody(idea: Idea): string {
-  if (idea.source === "scout" || idea.source === "rss") return idea.title;
+  if (idea.source === "scout" || idea.source === "rss" || idea.source === "reply") return idea.title;
   const clipped = idea.title.endsWith("…") && idea.notes.replace(/\s+/g, " ").startsWith(idea.title.slice(0, -1));
   return clipped ? idea.notes : joinNotes(idea.title, idea.notes);
 }

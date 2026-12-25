@@ -1,7 +1,7 @@
 //! Local perch-cli agent bridge. Reads and writes the same SQLite database as the
 //! Perch GUI, reusing the app's migrations (db) and perch.plan.v1 import (plans).
 
-use crate::{db, ideas, plans};
+use crate::{db, ideas, plans, rhythm};
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -36,6 +36,15 @@ COMMANDS:
   idea status <id> <idea|drafting|ready|posted>
                                            Move an idea (a unique id prefix works)
   idea delete <id>                         Delete an idea
+  slot list                                List recurring posting slots (local time, week starts Monday)
+  slot add --day <mon..sun|0-6> --time HH:MM [--label L] [--pillar P]
+                                           Add a weekly slot (0 = Monday, 6 = Sunday)
+  slot delete <id>                         Delete a slot; planned drafts keep their time
+  reply list [--kind audition_reply|high_leverage|why_queue] [--status open|resolved|saved|converted]
+  reply add --text \"...\" [--kind K] [--author @handle] [--followers N] [--url URL] [--angle A]
+                                           Add a reply to the Engage Radar (default kind: why_queue)
+  reply resolve <id>                       Mark a reply resolved (a unique id prefix works)
+  reply delete <id>                        Delete a reply from the radar
   metrics log [--date YYYY-MM-DD] [--followers N] [--replies N] [--originals N]
   metrics list                             List logged daily metrics
   snapshot ...                             Alias for metrics log
@@ -601,6 +610,119 @@ fn idea_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out, 
     }
 }
 
+/// Rejects leftover arguments, so a mistyped flag is not silently ignored.
+fn no_extra(args: &[String]) -> Result<(), String> {
+    match args.first() {
+        Some(a) => Err(format!("unexpected argument '{a}'")),
+        None => Ok(()),
+    }
+}
+
+fn slot_line(slot: &Value) -> String {
+    let day = rhythm::WEEKDAYS.get(slot["weekday"].as_i64().unwrap_or(0) as usize).copied().unwrap_or("?");
+    let off = if slot["enabled"].as_i64() == Some(0) { " (off)" } else { "" };
+    let extra: Vec<&str> = ["label", "pillar"].iter().filter_map(|k| slot[*k].as_str()).filter(|t| !t.is_empty()).collect();
+    format!("{}  {day} {}{off} {}", s(&slot["id"]), s(&slot["time_hhmm"]), extra.join(" · ")).trim_end().to_string()
+}
+
+fn slot_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out, String> {
+    match sub {
+        "list" => {
+            no_extra(&args)?;
+            let rows = rhythm::list_slots(conn)?;
+            let mut text = format!("{} posting slot{}\n", rows.len(), if rows.len() == 1 { "" } else { "s" });
+            for r in &rows {
+                text.push_str(&format!("  {}\n", slot_line(r)));
+            }
+            Ok(Out { json: json!(rows), text })
+        }
+        "add" => {
+            let usage = "usage: perch-cli slot add --day <mon..sun> --time HH:MM [--label L] [--pillar P]";
+            let day = take_opt(&mut args, "--day")?.ok_or(usage)?;
+            let time = take_opt(&mut args, "--time")?.ok_or(usage)?;
+            let mut row = Map::new();
+            for (flag, key) in [("--label", "label"), ("--pillar", "pillar")] {
+                if let Some(v) = take_opt(&mut args, flag)? {
+                    row.insert(key.into(), json!(v));
+                }
+            }
+            no_extra(&args)?;
+            row.insert("weekday".into(), json!(rhythm::parse_weekday(&day)?));
+            row.insert("time_hhmm".into(), json!(time));
+            let saved = rhythm::upsert_slot(conn, &row)?;
+            let text = format!("Added slot {}\n", slot_line(&saved));
+            Ok(Out { json: saved, text })
+        }
+        "delete" => {
+            let [id] = args.as_slice() else {
+                return Err("usage: perch-cli slot delete <id>".into());
+            };
+            let id = rhythm::resolve_slot(conn, id)?;
+            rhythm::delete_slot(conn, &id)?;
+            Ok(Out { json: json!({ "deleted": id }), text: format!("Deleted slot {id}\n") })
+        }
+        other => Err(format!("unknown slot command '{other}' (list, add, delete)")),
+    }
+}
+
+fn reply_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out, String> {
+    match sub {
+        "list" => {
+            let kind = take_opt(&mut args, "--kind")?;
+            let status = take_opt(&mut args, "--status")?;
+            no_extra(&args)?;
+            for (value, allowed, what) in [(&kind, rhythm::RADAR_KINDS, "--kind"), (&status, rhythm::RADAR_STATUSES, "--status")] {
+                if let Some(v) = value.as_deref().filter(|v| !allowed.contains(v)) {
+                    return Err(format!("{what} must be one of {}, got '{v}'", allowed.join(", ")));
+                }
+            }
+            let is = |r: &Value, key: &str, want: &Option<String>| want.as_deref().map(|w| r[key] == w).unwrap_or(true);
+            let rows: Vec<Value> = rhythm::list_radar(conn)?.into_iter().filter(|r| is(r, "kind", &kind) && is(r, "status", &status)).collect();
+            let mut text = format!("{} repl{}\n", rows.len(), if rows.len() == 1 { "y" } else { "ies" });
+            for r in &rows {
+                let short: String = s(&r["excerpt"]).replace('\n', " ").chars().take(80).collect();
+                text.push_str(&format!("  {}  {:<9} {:<14} {} {}\n", s(&r["id"]), s(&r["status"]), s(&r["kind"]), s(&r["author_handle"]), short));
+            }
+            Ok(Out { json: json!(rows), text })
+        }
+        "add" => {
+            let mut row = Map::new();
+            for (flag, key) in [("--text", "excerpt"), ("--kind", "kind"), ("--author", "author_handle"), ("--url", "post_url"), ("--angle", "suggested_angle")] {
+                if let Some(v) = take_opt(&mut args, flag)? {
+                    row.insert(key.into(), json!(v));
+                }
+            }
+            if let Some(n) = take_int(&mut args, "--followers")? {
+                row.insert("author_followers".into(), json!(n));
+            }
+            no_extra(&args)?;
+            if !row.contains_key("excerpt") {
+                return Err("usage: perch-cli reply add --text \"...\" [--kind K] [--author @handle] [--followers N] [--url URL] [--angle A]".into());
+            }
+            let saved = rhythm::upsert_radar(conn, &row)?;
+            let text = format!("Saved reply {} ({}, {})\n", s(&saved["id"]), s(&saved["kind"]), s(&saved["status"]));
+            Ok(Out { json: saved, text })
+        }
+        "resolve" => {
+            let [id] = args.as_slice() else {
+                return Err("usage: perch-cli reply resolve <id>".into());
+            };
+            let saved = rhythm::set_radar_status(conn, &rhythm::resolve_radar(conn, id)?, "resolved")?;
+            let text = format!("Resolved reply {}\n", s(&saved["id"]));
+            Ok(Out { json: saved, text })
+        }
+        "delete" => {
+            let [id] = args.as_slice() else {
+                return Err("usage: perch-cli reply delete <id>".into());
+            };
+            let id = rhythm::resolve_radar(conn, id)?;
+            rhythm::delete_radar(conn, &id)?;
+            Ok(Out { json: json!({ "deleted": id }), text: format!("Deleted reply {id}\n") })
+        }
+        other => Err(format!("unknown reply command '{other}' (list, add, resolve, delete)")),
+    }
+}
+
 fn metrics_log(conn: &Connection, mut args: Vec<String>) -> Result<Out, String> {
     let day = take_day(&mut args, "--date")?.unwrap_or_else(today);
     let followers = take_int(&mut args, "--followers")?;
@@ -699,6 +821,8 @@ pub fn run_cli(argv: &[String]) -> (String, i32) {
             "checklist" => checklist_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
             "draft" | "drafts" => draft_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
             "idea" | "ideas" => idea_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
+            "slot" | "slots" => slot_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
+            "reply" | "replies" => reply_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
             "metrics" => metrics_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
             "snapshot" => metrics_log(&conn, tail),
             other => Err(format!("unknown command '{other}'. Run perch-cli help.")),
@@ -892,6 +1016,44 @@ mod tests {
         assert_eq!(run(&dbp, &["idea", "delete", id]).1, 0);
         assert_eq!(run(&dbp, &["idea", "delete", id]).1, 1);
         assert_eq!(run(&dbp, &["idea", "list"]).0.as_array().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
+    }
+
+    #[test]
+    fn slot_add_list_delete() {
+        let dbp = temp_db("slots");
+        assert_eq!(run(&dbp, &["slot", "list"]).0, json!([]));
+        let (a, c) = run(&dbp, &["slot", "add", "--day", "fri", "--time", "18:30", "--label", "Evening", "--pillar", "Build"]);
+        assert_eq!(c, 0, "{a}");
+        assert_eq!((a["weekday"].as_i64(), a["time_hhmm"].as_str(), a["enabled"].as_i64()), (Some(4), Some("18:30"), Some(1)));
+        assert_eq!(run(&dbp, &["slot", "add", "--day", "0", "--time", "9:00"]).0["time_hhmm"], "09:00");
+        assert_eq!(run(&dbp, &["slot", "add", "--day", "fri", "--time", "18:30"]).1, 1);
+        assert_eq!(run(&dbp, &["slot", "add", "--day", "fri"]).1, 1);
+        assert_eq!(run(&dbp, &["slot", "add", "--day", "fri", "--time", "25:00"]).1, 1);
+        assert_eq!(run(&dbp, &["slot", "add", "--day", "fri", "--time", "10:00", "--bogus"]).1, 1);
+        assert_eq!(run(&dbp, &["slot", "list"]).0.as_array().unwrap().len(), 2);
+        let id = a["id"].as_str().unwrap();
+        assert_eq!(run(&dbp, &["slot", "delete", &id[..18]]).1, 0);
+        assert_eq!(run(&dbp, &["slot", "delete", id]).1, 1);
+        let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
+    }
+
+    #[test]
+    fn reply_add_list_resolve_delete() {
+        let dbp = temp_db("replies");
+        let (a, c) = run(&dbp, &["reply", "add", "--text", "Ship it", "--kind", "high_leverage", "--author", "levelsio", "--followers", "600,000", "--url", "https://x.com/levelsio/status/77"]);
+        assert_eq!(c, 0, "{a}");
+        assert_eq!((a["author_handle"].as_str(), a["post_id"].as_str(), a["author_followers"].as_i64()), (Some("@levelsio"), Some("77"), Some(600000)));
+        assert_eq!(run(&dbp, &["reply", "add", "--text", "Why did that change?"]).0["kind"], "why_queue");
+        assert_eq!(run(&dbp, &["reply", "add"]).1, 1);
+        assert_eq!(run(&dbp, &["reply", "add", "--text", "x", "--kind", "spam"]).1, 1);
+        assert_eq!(run(&dbp, &["reply", "list", "--status", "maybe"]).1, 1);
+        let id = a["id"].as_str().unwrap();
+        assert_eq!(run(&dbp, &["reply", "resolve", &id[..20]]).0["status"], "resolved");
+        assert_eq!(run(&dbp, &["reply", "list", "--status", "open"]).0.as_array().unwrap().len(), 1);
+        assert_eq!(run(&dbp, &["reply", "list", "--kind", "high_leverage"]).0.as_array().unwrap().len(), 1);
+        assert_eq!(run(&dbp, &["reply", "delete", id]).1, 0);
+        assert_eq!(run(&dbp, &["reply", "delete", id]).1, 1);
         let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
     }
 

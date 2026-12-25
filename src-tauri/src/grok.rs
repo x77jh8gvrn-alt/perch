@@ -31,6 +31,42 @@ pub struct ScoutInput {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct EngageInput {
+    /// "audition_reply" or "high_leverage".
+    pub kind: String,
+    #[serde(default)]
+    pub handle: String,
+    #[serde(default)]
+    pub pillars: Vec<String>,
+    /// Text or links of the owner's posts whose replies are wanted.
+    #[serde(default)]
+    pub posts: Vec<String>,
+    #[serde(default)]
+    pub hours_back: Option<i64>,
+    /// The owner's follower count, so targets are larger accounts.
+    #[serde(default)]
+    pub followers: Option<i64>,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EngageItem {
+    pub handle: String,
+    pub followers: Option<i64>,
+    pub url: String,
+    pub text: String,
+    pub posted_at: Option<String>,
+    pub suggested_angle: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EngageResult {
+    pub items: Vec<EngageItem>,
+    pub model: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct PlanGenInput {
     pub handle: String,
     #[serde(default)]
@@ -293,6 +329,27 @@ pub fn parse_scout(text: &str) -> Result<(Vec<ScoutTopic>, Vec<ScoutPost>), Stri
     Ok((topics, posts))
 }
 
+/// Reads radar items. Rows without text or a link to a specific X post are dropped, and so are the owner's own posts.
+pub fn parse_engage(text: &str, own_handle: &str) -> Result<Vec<EngageItem>, String> {
+    let v = extract_json_object(text)?;
+    let rows = v.get("items").and_then(|a| a.as_array()).cloned().unwrap_or_default();
+    Ok(rows
+        .iter()
+        .map(|p| EngageItem {
+            handle: clean_handle(&s(p, "handle")),
+            followers: n(p, "followers"),
+            url: s(p, "url"),
+            text: s(p, "text"),
+            posted_at: opt_str(s(p, "posted_at")),
+            suggested_angle: s(p, "suggested_angle"),
+        })
+        .filter(|i| {
+            let link = i.url.starts_with("https://x.com/") || i.url.starts_with("https://twitter.com/");
+            link && i.url.contains("/status/") && !i.text.is_empty() && !i.handle.is_empty() && !i.handle.eq_ignore_ascii_case(own_handle)
+        })
+        .collect())
+}
+
 pub fn parse_audit(text: &str, handle: &str) -> Result<AuditResult, String> {
     let v = extract_json_object(text)?;
     let top = v.get("top_post").cloned().unwrap_or(Value::Null);
@@ -426,6 +483,41 @@ pub async fn scout(key: &str, input: ScoutInput) -> Result<ScoutResult, String> 
     })
 }
 
+/// Finds replies on the owner's fresh posts, or fresh posts from larger accounts worth replying to.
+pub async fn engage(key: &str, input: EngageInput) -> Result<EngageResult, String> {
+    let me = clean_handle(&input.handle);
+    let hours = input.hours_back.unwrap_or(6).clamp(1, 48);
+    let model = model_of(&input.model);
+    let task = match input.kind.as_str() {
+        "audition_reply" => {
+            if me.is_empty() {
+                return Err("Add your X handle to your plan or Settings first.".into());
+            }
+            let posts: Vec<String> = input.posts.iter().take(5).map(|p| format!("- {}", p.chars().take(200).collect::<String>().replace('\n', " "))).collect();
+            format!(
+                "Use X Search to find replies that other people wrote to posts by @{me} in the last {hours} hours (search to:{me} and the threads of these posts).\nPosts:\n{}\n\
+                 Skip replies by @{me} and spam. suggested_angle is one short idea for how @{me} could answer.",
+                posts.join("\n")
+            )
+        }
+        "high_leverage" => {
+            let pillars = if input.pillars.is_empty() { "the creator's usual topics".to_string() } else { input.pillars.join("; ") };
+            let floor = input.followers.map(|f| format!(" with more than {f} followers")).unwrap_or_else(|| " with a large following".into());
+            format!(
+                "Use X Search to find posts from the last {hours} hours by accounts{floor}, on these topics: {pillars}. Pick posts where an early, thoughtful reply would be seen, and prefer the newest ones.\n\
+                 suggested_angle is one short, specific idea for the reply, not a finished reply."
+            )
+        }
+        other => return Err(format!("unknown radar kind '{other}'")),
+    };
+    let prompt = format!(
+        "{task}\nReturn JSON: {{\"items\": [{{\"handle\", \"followers\" (number or null), \"url\" (https://x.com/<handle>/status/<id>), \"text\" (what the post says), \"posted_at\" (ISO 8601 or null), \"suggested_angle\"}}] (up to 15)}}. Return an empty list when there is nothing."
+    );
+    let body = build_request(&model, JSON_RULE, &prompt, Some(&day(-((hours + 23) / 24))), &[], 4);
+    let resp = call(key, &body).await?;
+    Ok(EngageResult { items: parse_engage(&extract_output_text(&resp)?, &me)?, model })
+}
+
 pub async fn audit(key: &str, handle: &str, model: Option<String>) -> Result<AuditResult, String> {
     let h = clean_handle(handle);
     if h.is_empty() {
@@ -545,6 +637,24 @@ mod tests {
         assert_eq!(posts.len(), 1);
         assert_eq!(posts[0].handle, "@alice");
         assert_eq!(posts[0].views, Some(12300));
+    }
+
+    #[test]
+    fn parses_engage_items_and_drops_unusable_ones() {
+        let items = parse_engage(
+            r#"{"items":[
+                {"handle":"@big","followers":"1.2M","url":"https://x.com/big/status/9","text":"hello","suggested_angle":"a"},
+                {"handle":"me","url":"https://x.com/me/status/8","text":"my own post"},
+                {"handle":"nolink","url":"https://x.com/nolink","text":"no post id"},
+                {"handle":"evil","url":"https://x.com.evil.com/a/status/1","text":"wrong site"},
+                {"handle":"empty","url":"https://x.com/empty/status/7"}
+            ]}"#,
+            "Me",
+        )
+        .unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!((items[0].handle.as_str(), items[0].followers), ("big", Some(1_200_000)));
+        assert!(parse_engage(r#"{"items":[]}"#, "").unwrap().is_empty());
     }
 
     #[test]

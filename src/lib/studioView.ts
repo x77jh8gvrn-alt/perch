@@ -178,6 +178,13 @@ export function formatSlot(value: string | null | undefined): string {
   return day + " " + month + " " + d.getFullYear() + " · " + time + (tz ? " " + tz : "");
 }
 
+/** Value for a datetime-local input. */
+export function toLocalInput(iso: string): string {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+}
+
 /** Short planned time for draft cards: "Today 18:30", "Tomorrow 19:00", "Sun 18:30", or "12 Jan". */
 export function shortSlot(iso: string | null | undefined, now: number = Date.now()): string {
   if (!iso) return "No slot";

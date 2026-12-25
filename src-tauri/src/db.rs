@@ -7,6 +7,7 @@ pub struct Db(pub Mutex<Connection>);
 const MIGRATION: &str = include_str!("../migrations/0001_init.sql");
 const MIGRATION_PLANS: &str = include_str!("../migrations/0002_plans.sql");
 const MIGRATION_IDEAS: &str = include_str!("../migrations/0003_ideas.sql");
+const MIGRATION_RHYTHM: &str = include_str!("../migrations/0004_rhythm.sql");
 
 /// Columns added to existing tables after their first release: (table, column, definition).
 /// Every definition is nullable or has a constant default, so existing rows stay valid.
@@ -158,6 +159,8 @@ pub fn init(conn: &Connection) -> Result<(), String> {
     for (table, column, definition) in ADDED_COLUMNS {
         add_column_if_missing(conn, table, column, definition)?;
     }
+    // v0.8 migration: posting slots, reply radar and app settings, all new tables.
+    conn.execute_batch(MIGRATION_RHYTHM).map_err(|e| e.to_string())?;
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM profiles", [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
@@ -295,6 +298,9 @@ pub fn export_all(conn: &Connection) -> Result<Value, String> {
         map.insert((*t).to_string(), Value::Array(list(conn, t)?));
     }
     map.insert("ideas".into(), Value::Array(crate::ideas::list(conn)?));
+    map.insert("posting_slots".into(), Value::Array(crate::rhythm::list_slots(conn)?));
+    map.insert("reply_radar".into(), Value::Array(crate::rhythm::list_radar(conn)?));
+    map.insert("streak_pauses".into(), crate::rhythm::streak_pauses(conn)?);
     map.insert("exported_at".into(), Value::String(chrono::Utc::now().to_rfc3339()));
     map.insert("app".into(), Value::String("perch".into()));
     map.insert("version".into(), Value::String(env!("CARGO_PKG_VERSION").into()));
@@ -438,7 +444,7 @@ mod tests {
 
     #[test]
     fn migrations_are_additive_and_idempotent() {
-        for sql in [MIGRATION, MIGRATION_PLANS, MIGRATION_IDEAS] {
+        for sql in [MIGRATION, MIGRATION_PLANS, MIGRATION_IDEAS, MIGRATION_RHYTHM] {
             let upper = sql.to_uppercase();
             // Strip foreign-key clauses ("ON DELETE CASCADE"), which do not delete anything at migration time.
             let upper = upper.replace("ON DELETE CASCADE", "").replace("ON DELETE SET NULL", "");
@@ -456,6 +462,24 @@ mod tests {
             assert!(!add_column_if_missing(&conn, table, column, definition).unwrap(), "{table}.{column} is added once");
             assert!(!definition.contains("NOT NULL") || definition.contains("DEFAULT"), "{table}.{column} must keep old rows valid");
         }
+    }
+
+    #[test]
+    fn v07_database_gains_rhythm_tables_and_exports_them() {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in [MIGRATION, MIGRATION_PLANS, MIGRATION_IDEAS] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute("INSERT INTO ideas (id, title, created_at, updated_at) VALUES ('idea-1', 'kept', 'x', 'x')", []).unwrap();
+        init(&conn).unwrap();
+        crate::rhythm::upsert_slot(&conn, &obj(json!({"weekday": 0, "time_hhmm": "09:00"}))).unwrap();
+        crate::rhythm::upsert_radar(&conn, &obj(json!({"excerpt": "Why?"}))).unwrap();
+        init(&conn).unwrap();
+        let out = export_all(&conn).unwrap();
+        for table in ["ideas", "posting_slots", "reply_radar"] {
+            assert_eq!(out[table].as_array().unwrap().len(), 1, "{table}");
+        }
+        assert_eq!(out["streak_pauses"], json!([]));
     }
 
     #[test]

@@ -5,6 +5,7 @@ mod grok;
 pub mod ideas;
 pub mod plans;
 pub mod cli;
+pub mod rhythm;
 mod secrets;
 
 use db::Db;
@@ -101,6 +102,11 @@ async fn grok_scout_x(input: grok::ScoutInput) -> Result<grok::ScoutResult, Stri
 #[tauri::command]
 async fn grok_audit_handle(handle: String, model: Option<String>) -> Result<grok::AuditResult, String> {
     grok::audit(&xai_key()?, &handle, model).await
+}
+
+#[tauri::command]
+async fn grok_engage_radar(input: grok::EngageInput) -> Result<grok::EngageResult, String> {
+    grok::engage(&xai_key()?, input).await
 }
 
 #[tauri::command]
@@ -217,6 +223,53 @@ fn delete_idea(state: State<'_, Db>, id: String) -> Result<(), String> {
     ideas::delete(&*lock(&state)?, &id)
 }
 
+// ---- Rhythm: posting slots, reply radar and streak pauses ----
+
+#[tauri::command]
+fn list_posting_slots(state: State<'_, Db>) -> Result<Vec<Value>, String> {
+    rhythm::list_slots(&*lock(&state)?)
+}
+
+#[tauri::command]
+fn upsert_posting_slot(state: State<'_, Db>, slot: Map<String, Value>) -> Result<Value, String> {
+    rhythm::upsert_slot(&*lock(&state)?, &slot)
+}
+
+#[tauri::command]
+fn delete_posting_slot(state: State<'_, Db>, id: String) -> Result<(), String> {
+    rhythm::delete_slot(&*lock(&state)?, &id)
+}
+
+#[tauri::command]
+fn list_reply_radar(state: State<'_, Db>) -> Result<Vec<Value>, String> {
+    rhythm::list_radar(&*lock(&state)?)
+}
+
+#[tauri::command]
+fn upsert_reply_radar(state: State<'_, Db>, item: Map<String, Value>) -> Result<Value, String> {
+    rhythm::upsert_radar(&*lock(&state)?, &item)
+}
+
+#[tauri::command]
+fn update_reply_radar_status(state: State<'_, Db>, id: String, status: String) -> Result<Value, String> {
+    rhythm::set_radar_status(&*lock(&state)?, &id, &status)
+}
+
+#[tauri::command]
+fn delete_reply_radar(state: State<'_, Db>, id: String) -> Result<(), String> {
+    rhythm::delete_radar(&*lock(&state)?, &id)
+}
+
+#[tauri::command]
+fn get_streak_pauses(state: State<'_, Db>) -> Result<Value, String> {
+    rhythm::streak_pauses(&*lock(&state)?)
+}
+
+#[tauri::command]
+fn set_streak_pauses(state: State<'_, Db>, pauses: Value) -> Result<Value, String> {
+    rhythm::set_streak_pauses(&*lock(&state)?, &pauses)
+}
+
 // ---- Quick capture global shortcut ----
 
 pub const QUICK_CAPTURE_EVENT: &str = "perch://open-quick-capture";
@@ -330,6 +383,7 @@ pub fn run() {
             ai_generate,
             grok_scout_x,
             grok_audit_handle,
+            grok_engage_radar,
             grok_generate_plan,
             grok_refresh_metrics,
             plan_list,
@@ -347,6 +401,15 @@ pub fn run() {
             upsert_idea,
             update_idea_status,
             delete_idea,
+            list_posting_slots,
+            upsert_posting_slot,
+            delete_posting_slot,
+            list_reply_radar,
+            upsert_reply_radar,
+            update_reply_radar_status,
+            delete_reply_radar,
+            get_streak_pauses,
+            set_streak_pauses,
             quick_capture_shortcut_active
         ])
         .run(tauri::generate_context!())

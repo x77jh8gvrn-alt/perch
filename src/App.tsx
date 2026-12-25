@@ -6,7 +6,7 @@ import { Scout, type ScoutTab } from "./modules/Scout";
 import { NEW_IDEA_KEY } from "./modules/IdeaBank";
 import { Studio } from "./modules/Studio";
 import { Visuals } from "./modules/Visuals";
-import { Rhythm } from "./modules/Rhythm";
+import { Rhythm, type RhythmTab } from "./modules/Rhythm";
 import { Measure } from "./modules/Measure";
 import { Settings } from "./modules/Settings";
 import { downloadText, exportBackup, isTauri, listenNative } from "./lib/storage";
@@ -15,6 +15,9 @@ import { useLocalSetting, useRows } from "./lib/hooks";
 import { runScout, startScoutAutoRefresh } from "./lib/scoutRunner";
 import { QUICK_CAPTURE_EVENT, isQuickCaptureKey } from "./lib/quickCapture";
 import { QuickCaptureModal } from "./components/QuickCaptureModal";
+import { SlotDuePrompt } from "./components/SlotDuePrompt";
+import { migrateWhyQueue } from "./lib/engage";
+import { startReminders } from "./lib/reminders";
 import type { GrowthPlan } from "./lib/types";
 import { useUpdaterState } from "./lib/useUpdater";
 import { openUpdateModal, runUpdateCheck, startUpdateWatcher, updateBadgeLabel } from "./lib/updater";
@@ -38,6 +41,7 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [scoutTab, setScoutTab] = useState<ScoutTab>("radar");
+  const [rhythmTab, setRhythmTab] = useState<RhythmTab>("calendar");
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captured, setCaptured] = useState<string | null>(null);
   const plans = useRows<GrowthPlan>("growth_plans");
@@ -52,6 +56,14 @@ export default function App() {
 
   // Scout's 15-minute refresh runs here, so it keeps going on every tab. Off until switched on in Scout.
   useEffect(() => startScoutAutoRefresh(), []);
+
+  // Slot and audition reminders run here, so they arrive on every tab.
+  useEffect(() => startReminders(), []);
+
+  // v0.8 keeps the "Why?" queue in SQLite. Items stay in localStorage until every one is saved there.
+  useEffect(() => {
+    void migrateWhyQueue().catch((e: unknown) => console.error("Moving the Why? queue failed; it will be retried on the next launch.", e));
+  }, []);
 
   const openCapture = useCallback(() => {
     setPaletteOpen(false);
@@ -70,6 +82,12 @@ export default function App() {
   const openScout = (tab: ScoutTab) => {
     setScoutTab(tab);
     setView("scout");
+  };
+
+  const writeForSlot = (planned_at: string) => {
+    sessionStorage.removeItem("perch:studio-draft-id");
+    sessionStorage.setItem("perch:studio-seed", JSON.stringify({ planned_at }));
+    setView("studio");
   };
 
   const openDraft = (id: number, seed?: { context?: string; label?: string }) => {
@@ -151,6 +169,15 @@ export default function App() {
       },
     },
     {
+      id: "engage-radar",
+      label: "Open Engage Radar",
+      hint: "04 Rhythm & Queue",
+      run: () => {
+        setRhythmTab("engage");
+        setView("rhythm");
+      },
+    },
+    {
       id: "import-plan",
       label: "Import plan JSON",
       hint: "00 Plan",
@@ -194,7 +221,7 @@ export default function App() {
 
   const current = NAV.find((n) => n.id === view) ?? NAV[0];
   // These modules draw their own top bar with controls.
-  const ownHeader = view === "scout" || view === "studio" || view === "visuals";
+  const ownHeader = view === "scout" || view === "studio" || view === "visuals" || view === "rhythm";
   const dark = typeof document !== "undefined" && document.documentElement.classList.contains("dark");
 
   return (
@@ -275,15 +302,14 @@ export default function App() {
           {view === "studio" && <Studio />}
           {view === "visuals" && <Visuals />}
           {view === "rhythm" && (
-            <Rhythm
-              onEditDraft={(id) => openDraft(id)}
-            />
+            <Rhythm tab={rhythmTab} onTab={setRhythmTab} onEditDraft={(id) => openDraft(id)} onWriteFor={writeForSlot} />
           )}
           {view === "measure" && <Measure onOpenStudio={() => setView("studio")} />}
         </div>
       </main>
       {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} />}
       <UpdateModal />
+      <SlotDuePrompt />
       {captureOpen && (
         <QuickCaptureModal
           pillars={pillars}

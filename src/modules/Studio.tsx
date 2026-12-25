@@ -57,6 +57,7 @@ import {
   selectedHookIndex,
   shortSlot,
   statusLabel,
+  toLocalInput,
   type DraftFilter,
 } from "../lib/studioView";
 import type { Draft, DraftStatus, GrowthPlan, Profile, Provider, PublishedPost, VoiceSample } from "../lib/types";
@@ -69,6 +70,8 @@ interface Seed {
   label?: string;
   angle?: string;
   pillar?: string;
+  /** ISO time of the posting slot this draft is for. */
+  planned_at?: string;
 }
 
 function takeSeed(): Seed | null {
@@ -130,7 +133,7 @@ export function Studio() {
   const [ideaId, setIdeaId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: "ok" | "warn" | "bad"; text: string } | null>(null);
-  const [plannedAt, setPlannedAt] = useState("");
+  const [plannedAt, setPlannedAt] = useState(seed?.planned_at ? toLocalInput(seed.planned_at) : "");
 
   const profile = profiles.rows[0];
   const voice = useMemo(() => voiceSystemPrompt({ handle: profile?.handle, samples: samples.rows.filter((s) => s.is_top_post).map((s) => s.body).concat(samples.rows.filter((s) => !s.is_top_post).map((s) => s.body)) }), [profile, samples.rows]);
@@ -747,12 +750,6 @@ function ScoreRing({ score, ring }: { score: number; ring: "good" | "mid" | "low
       </div>
     </div>
   );
-}
-
-function toLocalInput(iso: string): string {
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
 }
 
 function VoiceProfile({

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { IDEAS_CHANGED_EVENT, deleteRow, listIdeas, listRows, upsertRow } from "./storage";
+import { IDEAS_CHANGED_EVENT, RHYTHM_CHANGED_EVENT, ROWS_CHANGED_EVENT, deleteRow, getStreakPauses, listIdeas, listPostingSlots, listReplyRadar, listRows, upsertRow } from "./storage";
 import type { Idea, TableName } from "./types";
 import { subscribeDbChanges } from "./dbReload";
 
@@ -26,6 +26,12 @@ export function useRows<T extends { id: number }>(table: TableName) {
   // Live reload when perch.db is changed by another process (perch-cli agent bridge).
   // Only the row lists are refreshed, so unsaved composer text and focus are kept.
   useEffect(() => subscribeDbChanges(() => void reload()), [reload]);
+
+  useEffect(() => {
+    const onChange = () => void reload();
+    window.addEventListener(ROWS_CHANGED_EVENT, onChange);
+    return () => window.removeEventListener(ROWS_CHANGED_EVENT, onChange);
+  }, [reload]);
 
   const save = useCallback(
     async (row: Partial<T> & Record<string, unknown>) => {
@@ -77,6 +83,42 @@ export function useIdeas() {
 
   return { ideas, loading, error, reload };
 }
+
+/** Live list that reloads after changes in this window and after perch-cli writes. */
+function useRhythmList<T>(load: () => Promise<T[]>) {
+  const [rows, setRows] = useState<T[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    const reload = async () => {
+      try {
+        const next = await load();
+        if (!live) return;
+        setRows(next);
+        setError(null);
+      } catch (e) {
+        if (live) setError(String(e));
+      } finally {
+        if (live) setLoading(false);
+      }
+    };
+    const onChange = () => void reload();
+    onChange();
+    window.addEventListener(RHYTHM_CHANGED_EVENT, onChange);
+    const off = subscribeDbChanges(onChange);
+    return () => {
+      live = false;
+      window.removeEventListener(RHYTHM_CHANGED_EVENT, onChange);
+      off();
+    };
+  }, [load]);
+  return { rows, loading, error };
+}
+
+export const usePostingSlots = () => useRhythmList(listPostingSlots);
+export const useReplyRadar = () => useRhythmList(listReplyRadar);
+export const useStreakPauses = () => useRhythmList(getStreakPauses);
 
 export function useNow(intervalMs = 1000) {
   const [now, setNow] = useState(() => Date.now());

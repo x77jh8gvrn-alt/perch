@@ -1,4 +1,5 @@
-import type { FeedItem, Idea, IdeaStatus, Provider, TableName } from "./types";
+import { parseXPostUrl } from "./channels/xRules";
+import type { FeedItem, Idea, IdeaStatus, PostingSlot, Provider, RadarItem, RadarStatus, StreakPause, TableName } from "./types";
 
 /**
  * Storage bridge. Inside the Tauri Mac app every call goes to the Rust core
@@ -147,6 +148,113 @@ export async function deleteIdea(id: string): Promise<void> {
   ideasChanged();
 }
 
+// ---------- Rhythm: posting slots, reply radar and streak pauses ----------
+
+/** Fired in this window after a slot, radar item or streak pause changes. */
+export const RHYTHM_CHANGED_EVENT = "perch:rhythm-changed";
+
+function rhythmChanged<T>(value: T): T {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(RHYTHM_CHANGED_EVENT));
+  return value;
+}
+
+function lsList<T>(name: string): T[] {
+  try {
+    return JSON.parse(localStorage.getItem(LS_PREFIX + name) ?? "[]") as T[];
+  } catch {
+    return [];
+  }
+}
+
+function lsPut(name: string, rows: unknown[]) {
+  localStorage.setItem(LS_PREFIX + name, JSON.stringify(rows));
+}
+
+const defined = <T extends object>(row: T) => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== undefined)) as T;
+
+export async function listPostingSlots(): Promise<PostingSlot[]> {
+  if (isTauri()) return invoke<PostingSlot[]>("list_posting_slots");
+  return lsList<PostingSlot>("posting_slots").sort((a, b) => a.weekday - b.weekday || a.time_hhmm.localeCompare(b.time_hhmm));
+}
+
+/** Creates a slot, or updates only the given fields when the id exists. */
+export async function upsertPostingSlot(slot: Partial<PostingSlot>): Promise<PostingSlot> {
+  if (isTauri()) return rhythmChanged(await invoke<PostingSlot>("upsert_posting_slot", { slot }));
+  const rows = lsList<PostingSlot>("posting_slots");
+  const old = rows.find((s) => s.id === slot.id);
+  const base: PostingSlot = old ?? { id: "slot-" + crypto.randomUUID(), weekday: 0, time_hhmm: "", label: "", pillar: "", enabled: 1, created_at: new Date().toISOString() };
+  const saved = { ...base, ...defined(slot) };
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(saved.time_hhmm)) throw new Error("time must be HH:MM in 24-hour time, got '" + saved.time_hhmm + "'");
+  if (rows.some((s) => s.id !== saved.id && s.weekday === saved.weekday && s.time_hhmm === saved.time_hhmm)) throw new Error("there is already a slot at " + saved.time_hhmm + " on that day");
+  lsPut("posting_slots", [...rows.filter((s) => s.id !== saved.id), saved]);
+  return rhythmChanged(saved);
+}
+
+/** Drafts planned at the slot's time keep their planned time. */
+export async function deletePostingSlot(id: string): Promise<void> {
+  if (isTauri()) await invoke<void>("delete_posting_slot", { id });
+  else lsPut("posting_slots", lsList<PostingSlot>("posting_slots").filter((s) => s.id !== id));
+  rhythmChanged(undefined);
+}
+
+export async function listReplyRadar(): Promise<RadarItem[]> {
+  if (isTauri()) return invoke<RadarItem[]>("list_reply_radar");
+  return lsList<RadarItem>("reply_radar").sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
+/**
+ * Creates a radar item, or updates only the given fields of an existing one. Without an id, the
+ * same X post in the same kind is updated and keeps its status, so a new search never reopens it.
+ */
+export async function upsertReplyRadar(item: Partial<RadarItem>): Promise<RadarItem> {
+  if (isTauri()) return rhythmChanged(await invoke<RadarItem>("upsert_reply_radar", { item }));
+  const rows = lsList<RadarItem>("reply_radar");
+  const postId = item.post_id || parseXPostUrl(item.post_url)?.id || "";
+  const kind = item.kind ?? "why_queue";
+  const old = item.id ? rows.find((r) => r.id === item.id) : postId ? rows.find((r) => r.kind === kind && r.post_id === postId) : undefined;
+  const now = new Date().toISOString();
+  const base: RadarItem = old ?? {
+    id: "reply-" + crypto.randomUUID(), kind, author_handle: "", author_followers: 0, post_url: "", post_id: postId,
+    excerpt: "", suggested_angle: "", status: "open", created_at: now, updated_at: now,
+  };
+  const saved: RadarItem = { ...base, ...defined(item), created_at: old?.created_at ?? item.created_at ?? now, updated_at: now };
+  saved.excerpt = saved.excerpt.trim();
+  if (!saved.excerpt) throw new Error("reply text is empty");
+  lsPut("reply_radar", [...rows.filter((r) => r.id !== saved.id), saved]);
+  return rhythmChanged(saved);
+}
+
+export async function updateReplyRadarStatus(id: string, status: RadarStatus): Promise<RadarItem> {
+  if (isTauri()) return rhythmChanged(await invoke<RadarItem>("update_reply_radar_status", { id, status }));
+  const old = lsList<RadarItem>("reply_radar").find((r) => r.id === id);
+  if (!old) throw new Error("no reply with id '" + id + "'");
+  return upsertReplyRadar({ id, status });
+}
+
+export async function deleteReplyRadar(id: string): Promise<void> {
+  if (isTauri()) await invoke<void>("delete_reply_radar", { id });
+  else lsPut("reply_radar", lsList<RadarItem>("reply_radar").filter((r) => r.id !== id));
+  rhythmChanged(undefined);
+}
+
+export async function getStreakPauses(): Promise<StreakPause[]> {
+  if (isTauri()) return invoke<StreakPause[]>("get_streak_pauses");
+  return lsList<StreakPause>("streak_pauses");
+}
+
+export async function setStreakPauses(pauses: StreakPause[]): Promise<StreakPause[]> {
+  if (isTauri()) return rhythmChanged(await invoke<StreakPause[]>("set_streak_pauses", { pauses }));
+  lsPut("streak_pauses", pauses);
+  return rhythmChanged(pauses);
+}
+
+/** Fired after code outside a module's own useRows changed drafts or posts, so open lists reload. */
+export const ROWS_CHANGED_EVENT = "perch:rows-changed";
+
+export function rowsChanged() {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(ROWS_CHANGED_EVENT));
+}
+
 /** Whether the system-wide Quick capture shortcut could be registered. */
 export async function quickCaptureShortcutActive(): Promise<boolean> {
   if (!isTauri()) return false;
@@ -158,6 +266,9 @@ export async function exportBackup(): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = { app: "perch", exported_at: new Date().toISOString(), mode: "browser-preview" };
   for (const t of TABLES) out[t] = await listRows(t);
   out.ideas = await listIdeas();
+  out.posting_slots = await listPostingSlots();
+  out.reply_radar = await listReplyRadar();
+  out.streak_pauses = await getStreakPauses();
   return out;
 }
 
@@ -333,6 +444,27 @@ const NATIVE_ONLY = "Grok Live X Search runs in the native Mac app so your xAI k
 
 export async function grokScoutX(input: { pillars: string[]; queries: string[]; hours_back?: number; handle?: string | null }): Promise<GrokScoutResult> {
   if (isTauri()) return invoke<GrokScoutResult>("grok_scout_x", { input });
+  throw new Error(NATIVE_ONLY);
+}
+
+export interface GrokEngageItem {
+  handle: string;
+  followers: number | null;
+  url: string;
+  text: string;
+  posted_at: string | null;
+  suggested_angle: string;
+}
+
+export async function grokEngageRadar(input: {
+  kind: "audition_reply" | "high_leverage";
+  handle: string;
+  pillars: string[];
+  posts: string[];
+  hours_back: number;
+  followers: number | null;
+}): Promise<{ items: GrokEngageItem[]; model: string }> {
+  if (isTauri()) return invoke("grok_engage_radar", { input });
   throw new Error(NATIVE_ONLY);
 }
 

@@ -39,11 +39,13 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 - Real 2x PNG export through HTML Canvas.
 
 ### 04 Rhythm & Queue
-- Draft queue filtered by Draft, Ready, and Published, with Copy and Open X Composer. Perch never posts for you.
-- **4-hour Spacing Guard** with the time left until the next safe window.
-- **2-hour Audition Window** countdown that starts when you mark a post published, plus a native notification.
-- **Daily reply cap** meter (from your plan, default <80/day) and a "Why?" reply queue.
-- **Today's Plan Progress** bar comparing today's originals with the plan's daily post target.
+- **Week calendar** with recurring posting slots. Drag a draft onto a slot. A time less than 4 hours from another post shows a warning first, with the next clear slot one click away.
+- **Day view**: today's slots, planned drafts, and published posts on one timeline, with the live audition countdown.
+- **Queue**: every draft with Copy & Open X Composer, Add to next clear slot, and Mark published. Perch never posts for you.
+- **Status strip**: 4-hour spacing guard, 2-hour audition countdown, daily reply cap (from your plan, default 80), and your streak.
+- **Posting streak and weekly goal**: days in a row that reached the plan's daily original target. Pause it for 1 to 4 weeks without losing it.
+- **Slot reminders**: while Perch is open, one native notification per planned slot, plus a prompt with Copy and Open X Composer on any tab.
+- **Engage Radar**: replies on your posts during the audition window, fresh posts from larger accounts, and your "Why?" queue. Grok pulls run only when you click. Resolve, save, or turn an item into an idea.
 
 ### 05 Measure
 - Follower and post performance log, manual entry or X analytics CSV import.
@@ -71,6 +73,10 @@ cd src-tauri && cargo build --release --bin perch-cli
 ./target/release/perch-cli idea add --title "Oslo vs Bangkok rent" --pillar Contrasts --source-url https://example.com/a
 ./target/release/perch-cli idea list --status idea
 ./target/release/perch-cli idea status idea-1a2b3c ready
+./target/release/perch-cli slot add --day mon --time 09:00 --label Morning
+./target/release/perch-cli slot list
+./target/release/perch-cli reply add --text "Reply to @someone: why did that change?"
+./target/release/perch-cli reply list --status open
 ./target/release/perch-cli metrics log --followers 1250 --replies 12
 ```
 
@@ -142,7 +148,7 @@ cd src-tauri && cargo test
 
 On macOS the SQLite database lives at `~/Library/Application Support/com.perch.app/perch.db`.
 
-Tables: `profiles`, `voice_samples`, `scout_items`, `drafts`, `published_posts`, `daily_metrics`, `batch_reviews`, `growth_plans`, `plan_milestones`, `ideas`. Migrations only add tables and columns, so databases from older versions keep their data.
+Tables: `profiles`, `voice_samples`, `scout_items`, `drafts`, `published_posts`, `daily_metrics`, `batch_reviews`, `growth_plans`, `plan_milestones`, `ideas`, `posting_slots`, `reply_radar`, `app_settings`. Migrations only add tables and columns, so databases from older versions keep their data.
 
 ## Project layout
 
@@ -160,6 +166,7 @@ src-tauri/           Rust core
   src/grok.rs        Grok Live X Search (xAI Responses API + x_search)
   src/plans.rs       Growth plan import/export bundles
   src/ideas.rs       Idea Bank storage
+  src/rhythm.rs      Posting slots, reply radar, and streak pauses
 ```
 
 ## Roadmap
