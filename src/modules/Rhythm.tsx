@@ -5,6 +5,8 @@ import { useNow, useRows } from "../lib/hooks";
 import { notify, openExternal, xComposerUrl } from "../lib/storage";
 import { REPLY_CAP, auditionStatus, formatDuration, localDay, replyCapStatus, spacingStatus } from "../lib/spacing";
 import { activePlan } from "../lib/plans";
+import { syncIdeaForDraft } from "../lib/ideas";
+import { draftPillar } from "../lib/studioView";
 import type { DailyMetric, Draft, DraftStatus, GrowthPlan, PublishedPost } from "../lib/types";
 
 type Filter = "all" | DraftStatus;
@@ -82,8 +84,9 @@ export function Rhythm({ onEditDraft }: { onEditDraft: (id: number) => void }) {
 
   const markPublished = async (d: Draft) => {
     const publishedAt = new Date().toISOString();
-    await posts.save({ draft_id: d.id, body: d.body, published_at: publishedAt, is_v2_candidate: 0 });
+    await posts.save({ draft_id: d.id, body: d.body, published_at: publishedAt, is_v2_candidate: 0, channel: "x", pillar: draftPillar(d) ?? "" });
     await drafts.save({ id: d.id, status: "published", updated_at: publishedAt });
+    await syncIdeaForDraft(d.id, "published");
     void notify("Posted. 2-hour audition window started", "Reply to early comments over the next 2 hours while the post is being tested.");
   };
 
@@ -183,7 +186,7 @@ export function Rhythm({ onEditDraft }: { onEditDraft: (id: number) => void }) {
                     <span className="chip">{d.status}</span>
                     {d.preflight_score !== null && <span className="muted">Pre-flight {d.preflight_score}/100</span>}
                     {d.planned_at && <span className="muted">Planned {fmtDate(d.planned_at)}</span>}
-                    {d.source_url && <span className="muted">Quote of {d.source_url}</span>}
+                    {d.source_url && <span className="muted">{d.angle === "quote" ? "Quote of" : "First reply:"} {d.source_url}</span>}
                   </div>
                   <p className="whitespace-pre-wrap">{d.body}</p>
                 </div>

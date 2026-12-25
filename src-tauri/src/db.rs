@@ -6,6 +6,25 @@ pub struct Db(pub Mutex<Connection>);
 
 const MIGRATION: &str = include_str!("../migrations/0001_init.sql");
 const MIGRATION_PLANS: &str = include_str!("../migrations/0002_plans.sql");
+const MIGRATION_IDEAS: &str = include_str!("../migrations/0003_ideas.sql");
+
+/// Columns added to existing tables after their first release: (table, column, definition).
+/// Every definition is nullable or has a constant default, so existing rows stay valid.
+const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
+    // v0.7: channel is always 'x' today; it lets other channels plug in after v1.0.
+    ("drafts", "channel", "TEXT NOT NULL DEFAULT 'x'"),
+    ("drafts", "pillar", "TEXT NOT NULL DEFAULT ''"),
+    ("drafts", "parent_post_id", "TEXT"),
+    ("drafts", "visual_path", "TEXT"),
+    ("published_posts", "channel", "TEXT NOT NULL DEFAULT 'x'"),
+    ("published_posts", "pillar", "TEXT NOT NULL DEFAULT ''"),
+    ("published_posts", "parent_post_id", "TEXT"),
+    ("published_posts", "visual_path", "TEXT"),
+    // v0.7: what Grok said about a scouted post, kept with the post.
+    ("scout_items", "why", "TEXT NOT NULL DEFAULT ''"),
+    ("scout_items", "quote_angle", "TEXT NOT NULL DEFAULT ''"),
+    ("scout_items", "original_angle", "TEXT NOT NULL DEFAULT ''"),
+];
 
 /// Tables and the columns the frontend may read or write. Acts as a whitelist so
 /// table and column names interpolated into SQL can never come from user input.
@@ -14,20 +33,21 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("voice_samples", &["profile_id", "body", "views", "likes", "posted_at", "is_top_post"]),
     (
         "scout_items",
-        &["profile_id", "source", "url", "author", "body", "posted_at", "views", "views_per_hour", "lane", "saved_at"],
+        &["profile_id", "source", "url", "author", "body", "posted_at", "views", "views_per_hour", "lane", "saved_at", "why", "quote_angle", "original_angle"],
     ),
     (
         "drafts",
         &[
             "profile_id", "idea_id", "angle", "body", "hook_options", "preflight_score", "preflight_flags",
-            "planned_at", "status", "visual_path", "source_url", "created_at", "updated_at",
+            "planned_at", "status", "visual_path", "source_url", "created_at", "updated_at", "channel", "pillar",
+            "parent_post_id",
         ],
     ),
     (
         "published_posts",
         &[
             "profile_id", "draft_id", "x_post_id", "body", "published_at", "views", "likes", "replies",
-            "reposts", "bookmarks", "is_v2_candidate",
+            "reposts", "bookmarks", "is_v2_candidate", "channel", "pillar", "parent_post_id", "visual_path",
         ],
     ),
     ("daily_metrics", &["profile_id", "day", "followers", "replies_sent", "originals_posted"]),
@@ -100,6 +120,30 @@ pub fn open(path: &std::path::Path) -> Result<Connection, String> {
     Ok(conn)
 }
 
+pub fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, String> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})")).map_err(|e| e.to_string())?;
+    let names = stmt.query_map([], |r| r.get::<_, String>(1)).map_err(|e| e.to_string())?;
+    for name in names {
+        if name.map_err(|e| e.to_string())? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Adds a column only when it is missing. Returns true when it was added.
+fn add_column_if_missing(conn: &Connection, table: &str, column: &str, definition: &str) -> Result<bool, String> {
+    if has_column(conn, table, column)? {
+        return Ok(false);
+    }
+    match conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition}")) {
+        Ok(()) => Ok(true),
+        // The app and perch-cli can migrate the same file at once; losing that race is fine.
+        Err(_) if has_column(conn, table, column)? => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 pub fn init(conn: &Connection) -> Result<(), String> {
     // WAL lets the GUI and the perch-cli agent bridge read and write the same file
     // concurrently; busy_timeout makes a writer wait instead of failing with SQLITE_BUSY.
@@ -109,6 +153,11 @@ pub fn init(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(MIGRATION).map_err(|e| e.to_string())?;
     // v0.2 migration: additive only (CREATE TABLE IF NOT EXISTS), so v0.1 databases keep their data.
     conn.execute_batch(MIGRATION_PLANS).map_err(|e| e.to_string())?;
+    // v0.7 migration: the ideas table plus missing columns. Existing rows are never rewritten.
+    conn.execute_batch(MIGRATION_IDEAS).map_err(|e| e.to_string())?;
+    for (table, column, definition) in ADDED_COLUMNS {
+        add_column_if_missing(conn, table, column, definition)?;
+    }
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM profiles", [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
@@ -245,6 +294,7 @@ pub fn export_all(conn: &Connection) -> Result<Value, String> {
     for t in TABLE_NAMES {
         map.insert((*t).to_string(), Value::Array(list(conn, t)?));
     }
+    map.insert("ideas".into(), Value::Array(crate::ideas::list(conn)?));
     map.insert("exported_at".into(), Value::String(chrono::Utc::now().to_rfc3339()));
     map.insert("app".into(), Value::String("perch".into()));
     map.insert("version".into(), Value::String(env!("CARGO_PKG_VERSION").into()));
@@ -366,6 +416,7 @@ mod tests {
         for t in TABLE_NAMES {
             assert!(all.get(*t).is_some());
         }
+        assert!(all["ideas"].is_array());
     }
 
     #[test]
@@ -387,7 +438,7 @@ mod tests {
 
     #[test]
     fn migrations_are_additive_and_idempotent() {
-        for sql in [MIGRATION, MIGRATION_PLANS] {
+        for sql in [MIGRATION, MIGRATION_PLANS, MIGRATION_IDEAS] {
             let upper = sql.to_uppercase();
             // Strip foreign-key clauses ("ON DELETE CASCADE"), which do not delete anything at migration time.
             let upper = upper.replace("ON DELETE CASCADE", "").replace("ON DELETE SET NULL", "");
@@ -400,5 +451,39 @@ mod tests {
         init(&conn).unwrap();
         init(&conn).unwrap();
         assert_eq!(list(&conn, "drafts").unwrap().len(), 1);
+        for (table, column, definition) in ADDED_COLUMNS {
+            assert!(has_column(&conn, table, column).unwrap(), "{table}.{column}");
+            assert!(!add_column_if_missing(&conn, table, column, definition).unwrap(), "{table}.{column} is added once");
+            assert!(!definition.contains("NOT NULL") || definition.contains("DEFAULT"), "{table}.{column} must keep old rows valid");
+        }
+    }
+
+    #[test]
+    fn v06_database_gains_v07_columns_and_keeps_every_value() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Simulate a v0.6 database: only the first two migrations have run.
+        conn.execute_batch(MIGRATION).unwrap();
+        conn.execute_batch(MIGRATION_PLANS).unwrap();
+        conn.execute_batch(
+            "INSERT INTO profiles (id, handle, display_name, timezone, created_at) VALUES (1, 'me', '', 'UTC', 'x');
+             INSERT INTO drafts (id, body, angle, status, visual_path, created_at, updated_at) VALUES (5, 'draft body', 'pillar:Build', 'ready', '/a.png', 'x', 'x');
+             INSERT INTO published_posts (id, draft_id, body, published_at, views) VALUES (9, 5, 'post body', '2026-12-01T10:00:00Z', 1200);
+             INSERT INTO scout_items (id, source, body, saved_at) VALUES (3, 'query', 'q', 'x');",
+        )
+        .unwrap();
+        assert!(!has_column(&conn, "drafts", "channel").unwrap());
+        init(&conn).unwrap();
+        init(&conn).unwrap();
+        let d = get(&conn, "drafts", 5).unwrap().unwrap();
+        assert_eq!((d["body"].as_str(), d["angle"].as_str(), d["status"].as_str()), (Some("draft body"), Some("pillar:Build"), Some("ready")));
+        assert_eq!(d["visual_path"], "/a.png");
+        assert_eq!(d["channel"], "x");
+        assert_eq!(d["pillar"], "");
+        assert!(d["parent_post_id"].is_null());
+        let p = get(&conn, "published_posts", 9).unwrap().unwrap();
+        assert_eq!(p["views"], 1200);
+        assert_eq!(p["channel"], "x");
+        assert_eq!(get(&conn, "scout_items", 3).unwrap().unwrap()["why"], "");
+        assert!(crate::ideas::list(&conn).unwrap().is_empty());
     }
 }

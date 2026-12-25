@@ -1,4 +1,4 @@
-import type { FeedItem, Provider, TableName } from "./types";
+import type { FeedItem, Idea, IdeaStatus, Provider, TableName } from "./types";
 
 /**
  * Storage bridge. Inside the Tauri Mac app every call goes to the Rust core
@@ -82,10 +82,82 @@ export async function deleteRow(table: TableName, id: number): Promise<void> {
   );
 }
 
+// ---------- Idea Bank ----------
+
+/** Fired in this window after any idea changes, so open lists refresh without waiting for the database watcher. */
+export const IDEAS_CHANGED_EVENT = "perch:ideas-changed";
+
+function ideasChanged() {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(IDEAS_CHANGED_EVENT));
+}
+
+function lsIdeas(): Idea[] {
+  try {
+    return JSON.parse(localStorage.getItem(LS_PREFIX + "ideas") ?? "[]") as Idea[];
+  } catch {
+    return [];
+  }
+}
+
+function lsSaveIdeas(rows: Idea[]) {
+  localStorage.setItem(LS_PREFIX + "ideas", JSON.stringify(rows));
+}
+
+export async function listIdeas(): Promise<Idea[]> {
+  if (isTauri()) return invoke<Idea[]>("list_ideas");
+  return lsIdeas().sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+}
+
+/** Creates an idea, or updates only the given fields when the id exists. */
+export async function upsertIdea(idea: Partial<Idea>): Promise<Idea> {
+  let saved: Idea;
+  if (isTauri()) saved = await invoke<Idea>("upsert_idea", { idea });
+  else {
+    const rows = lsIdeas();
+    const old = rows.find((i) => i.id === idea.id);
+    const now = new Date().toISOString();
+    const base: Idea = old ?? { id: "idea-" + crypto.randomUUID(), title: "", notes: "", pillar: "", source: "manual", source_url: "", status: "idea", linked_draft_id: null, created_at: now, updated_at: now };
+    const given = Object.fromEntries(Object.entries(idea).filter(([, v]) => v !== undefined)) as Partial<Idea>;
+    saved = { ...base, ...given, created_at: base.created_at, updated_at: now };
+    saved.title = saved.title.trim();
+    if (!saved.title) throw new Error("idea title is empty");
+    lsSaveIdeas([...rows.filter((i) => i.id !== saved.id), saved]);
+  }
+  ideasChanged();
+  return saved;
+}
+
+export async function updateIdeaStatus(id: string, status: IdeaStatus): Promise<Idea> {
+  let saved: Idea;
+  if (isTauri()) saved = await invoke<Idea>("update_idea_status", { id, status });
+  else {
+    const rows = lsIdeas();
+    const old = rows.find((i) => i.id === id);
+    if (!old) throw new Error("no idea with id '" + id + "'");
+    saved = { ...old, status, updated_at: new Date().toISOString() };
+    lsSaveIdeas(rows.map((i) => (i.id === id ? saved : i)));
+  }
+  ideasChanged();
+  return saved;
+}
+
+export async function deleteIdea(id: string): Promise<void> {
+  if (isTauri()) await invoke<void>("delete_idea", { id });
+  else lsSaveIdeas(lsIdeas().filter((i) => i.id !== id));
+  ideasChanged();
+}
+
+/** Whether the system-wide Quick capture shortcut could be registered. */
+export async function quickCaptureShortcutActive(): Promise<boolean> {
+  if (!isTauri()) return false;
+  return invoke<boolean>("quick_capture_shortcut_active").catch(() => false);
+}
+
 export async function exportBackup(): Promise<Record<string, unknown>> {
   if (isTauri()) return invoke<Record<string, unknown>>("db_export");
   const out: Record<string, unknown> = { app: "perch", exported_at: new Date().toISOString(), mode: "browser-preview" };
   for (const t of TABLES) out[t] = await listRows(t);
+  out.ideas = await listIdeas();
   return out;
 }
 
@@ -136,6 +208,24 @@ export async function openExternal(url: string): Promise<void> {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
+/** Listens for an event from the Rust core. No-op in the browser preview. */
+export function listenNative(event: string, handler: () => void): () => void {
+  if (!isTauri()) return () => undefined;
+  let stopped = false;
+  let unlisten: (() => void) | null = null;
+  void import("@tauri-apps/api/event")
+    .then((api) => api.listen(event, () => !stopped && handler()))
+    .then((u) => {
+      if (stopped) u();
+      else unlisten = u;
+    })
+    .catch(() => undefined);
+  return () => {
+    stopped = true;
+    unlisten?.();
+  };
+}
+
 export async function notify(title: string, body: string): Promise<void> {
   if (isTauri()) {
     const n = await import("@tauri-apps/plugin-notification");
@@ -165,13 +255,7 @@ export function downloadText(filename: string, text: string, mime = "text/plain"
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function xSearchUrl(query: string): string {
-  return "https://x.com/search?q=" + encodeURIComponent(query) + "&src=typed_query&f=live";
-}
-
-export function xComposerUrl(text: string): string {
-  return "https://x.com/intent/post?text=" + encodeURIComponent(text);
-}
+export { xComposerUrl, xSearchUrl } from "./channels/xRules";
 
 // ---------- Grok Live X Search (native app only; key stays in the macOS Keychain) ----------
 

@@ -19,10 +19,12 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 - Used by Live Grok Scout, handle audits, plan generation, and **Sync Recent Posts with Grok** in Measure.
 
 ### 01 Scout
-- Saved X search queries with one-click open in X search.
-- RSS and Atom feed reader that fetches real headlines.
-- Moving-Train inbox for climbing posts under 2 hours old, ranked by views per hour, with **Draft Quote-Tweet in Studio**.
-- **Run Live Grok X Scout**: Grok Live X Search across your active plan's pillars and saved queries. Real climbing posts land in the inbox with **Draft Quote-Tweet** and **Turn into Original**.
+- **Run Live Grok X Scout**: Grok Live X Search across your active plan's pillars, saved queries, and watched accounts. Saved queries also run on their own with one click, or open in X search.
+- **Moving-Train Radar**: every post shows views per hour, a live countdown to its 2-hour audition mark, a 0-100 lane-fit score, and why it is worth quoting. Save it to the Idea Bank, or open a quote or an original in Studio.
+- **Auto-refresh** (off by default) runs Scout every 15 minutes while Perch is open and sends a notification when a post from a watched account or a strong lane climbs fast. Each run uses your xAI key.
+- **RSS to idea**: RSS and Atom headlines with one-click **Save as idea**, which keeps the headline and the article link.
+- **Idea Bank**: a board (Idea, Drafting, Ready, Posted) with drag and drop, a dense list view, and filters by pillar, source, and text. **Turn into Studio draft** links the idea to a new draft, puts its source link in the first-reply field, and keeps the idea's column in step with the draft.
+- **Quick capture**: press **⌥⇧P** in any app to save a link or a thought. If another app already uses that shortcut, **⌥⇧P** and **⌘⇧P** still work inside Perch.
 
 ### 02 Studio
 - Voice Profile built from your own top posts.
@@ -52,7 +54,7 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 
 ### Agent Bridge & Live Sync (v0.4.0)
 - SQLite runs in WAL mode with a 5-second busy timeout, so the app and outside tools can use `perch.db` at the same time.
-- Perch watches `PRAGMA data_version` and refreshes plans, milestones, drafts, Scout items, voice samples, and metrics in the open window when another process writes to the database. Unsaved composer text and focus are kept.
+- Perch watches `PRAGMA data_version` and refreshes plans, milestones, drafts, ideas, Scout items, voice samples, and metrics in the open window when another process writes to the database. Unsaved composer text and focus are kept.
 - **`perch-cli`** is a local command-line agent bridge built from the same Rust core, so migrations and `perch.plan.v1` imports behave exactly like the app:
 
 ```bash
@@ -66,13 +68,16 @@ cd src-tauri && cargo build --release --bin perch-cli
 ./target/release/perch-cli milestone add "Reach 1k" --target-followers 1000
 ./target/release/perch-cli checklist check week
 ./target/release/perch-cli draft add --text "Draft from my agent" --pillar Build
+./target/release/perch-cli idea add --title "Oslo vs Bangkok rent" --pillar Contrasts --source-url https://example.com/a
+./target/release/perch-cli idea list --status idea
+./target/release/perch-cli idea status idea-1a2b3c ready
 ./target/release/perch-cli metrics log --followers 1250 --replies 12
 ```
 
 Add `--json` for machine-readable output. The default database is `~/Library/Application Support/com.perch.app/perch.db`; override it with `--db <path>` or `PERCH_DB_PATH`. **Settings → Agent Bridge & Live Sync** shows the live sync status and the database path.
 
 ### Command palette
-- Press **⌘K** to jump to any tab, create a draft, run Live Grok Scout, import a plan, or export a plan or full backup.
+- Press **⌘K** to jump to any tab, capture an idea, open the Idea Bank, create a draft, run Live Grok Scout, import a plan, or export a plan or full backup.
 
 ### Settings
 - Bring your own key: xAI / Grok, OpenAI, Anthropic, or local Ollama.
@@ -137,13 +142,14 @@ cd src-tauri && cargo test
 
 On macOS the SQLite database lives at `~/Library/Application Support/com.perch.app/perch.db`.
 
-Tables: `profiles`, `voice_samples`, `scout_items`, `drafts`, `published_posts`, `daily_metrics`, `batch_reviews`, `growth_plans`, `plan_milestones`. The v0.2 migration only adds tables, so existing v0.1 databases keep their data.
+Tables: `profiles`, `voice_samples`, `scout_items`, `drafts`, `published_posts`, `daily_metrics`, `batch_reviews`, `growth_plans`, `plan_milestones`, `ideas`. Migrations only add tables and columns, so databases from older versions keep their data.
 
 ## Project layout
 
 ```
 src/                 React UI
   lib/               scorer, spacing, analytics, storage bridge
+  lib/channels/      channel adapter interface and the X adapter
   modules/           Plan, Scout, Studio, Visuals, Rhythm, Measure, Settings, Command palette
 src-tauri/           Rust core
   migrations/        SQLite schema
@@ -153,6 +159,7 @@ src-tauri/           Rust core
   src/ai.rs          BYOK provider adapters
   src/grok.rs        Grok Live X Search (xAI Responses API + x_search)
   src/plans.rs       Growth plan import/export bundles
+  src/ideas.rs       Idea Bank storage
 ```
 
 ## Roadmap

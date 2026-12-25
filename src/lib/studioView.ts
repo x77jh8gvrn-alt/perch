@@ -1,4 +1,5 @@
 import { firstLine, weightedLength, type PreflightCheck, type PreflightResult } from "./scorer";
+import { activeChannel } from "./channels/xAdapter";
 import type { Draft, DraftStatus } from "./types";
 
 export type StudioTone = "emerald" | "amber" | "cyan" | "violet" | "indigo" | "slate" | "bad";
@@ -11,8 +12,9 @@ export function pillarTone(name: string | null | undefined, pillars: { name: str
   return PILLAR_TONES[(idx < 0 ? 0 : idx) % PILLAR_TONES.length];
 }
 
-/** Pillar stored on a draft: either "pillar:<name>" or a matching angle label. */
-export function draftPillar(d: Pick<Draft, "angle">): string | null {
+/** Pillar stored on a draft: the pillar column, or the older "pillar:<name>" angle. */
+export function draftPillar(d: Pick<Draft, "angle" | "pillar">): string | null {
+  if (d.pillar) return d.pillar;
   if (!d.angle) return null;
   if (d.angle.startsWith("pillar:")) return d.angle.slice(7) || null;
   return null;
@@ -30,9 +32,9 @@ export function charCount(text: string): number {
 
 export type CounterTone = "ok" | "warn" | "bad" | "empty";
 
-export function counterTone(chars: number, limit = 280): CounterTone {
+export function counterTone(chars: number, limit = activeChannel.limits.standard): CounterTone {
   if (chars === 0) return "empty";
-  if (chars > 25000) return "bad";
+  if (chars > activeChannel.limits.extended) return "bad";
   if (chars > limit) return "warn";
   return "ok";
 }
@@ -72,7 +74,7 @@ function hookValue(check: PreflightCheck, body: string): string {
 
 /** Right-aligned compact status values for the Maxim Pre-Flight rows. */
 export function checkViews(result: PreflightResult, body: string, opts: { firstReply?: string; limit?: number } = {}): CheckView[] {
-  const limit = opts.limit ?? 280;
+  const limit = opts.limit ?? activeChannel.limits.standard;
   const empty = !body.trim();
   const chars = charCount(body);
   return result.checks.map((c) => {

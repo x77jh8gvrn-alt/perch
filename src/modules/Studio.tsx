@@ -39,6 +39,8 @@ import {
 } from "../lib/writer";
 import { activePlan, planHooks, planPillars, type PlanHook } from "../lib/plans";
 import { flattenThread } from "../lib/thread";
+import { activeChannel } from "../lib/channels/xAdapter";
+import { syncIdeaForDraft } from "../lib/ideas";
 import {
   charCount,
   checkViews,
@@ -63,6 +65,8 @@ interface Seed {
   body?: string;
   source_url?: string | null;
   context?: string;
+  /** Where the context came from, shown above the lab. */
+  label?: string;
   angle?: string;
   pillar?: string;
 }
@@ -84,6 +88,7 @@ function numberedThread(text: string): boolean {
   return markers >= 2 || /🧵/u.test(text);
 }
 
+const charLimit = activeChannel.limits.standard;
 const EMPTY_HOOKS = ["", "", "", "", ""];
 
 export function Studio() {
@@ -97,7 +102,7 @@ export function Studio() {
   const pillars = planPillars(plan);
   const planHookList = planHooks(plan);
   const [hookPickerOpen, setHookPickerOpen] = useState(false);
-  const [firstReply, setFirstReply] = useState("");
+  
   const [replyCopied, setReplyCopied] = useState(false);
   const [labOpen, setLabOpen] = useState(true);
   const [mode, setMode] = useState<"editor" | "preview">("editor");
@@ -113,7 +118,9 @@ export function Studio() {
   const [pillar, setPillar] = useState<string>(seed?.pillar ?? "");
   const [idea, setIdea] = useState(seed?.context ?? "");
   const [body, setBody] = useState(seed?.body ?? "");
+  // source_url is the post being quoted on quote drafts, and the first-reply link on every other draft.
   const [sourceUrl, setSourceUrl] = useState<string | null>(seed?.source_url ?? null);
+  const [firstReply, setFirstReply] = useState(seed?.angle !== "quote" ? seed?.source_url ?? "" : "");
   const [angle, setAngle] = useState<string | null>(seed?.angle ?? null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [status, setStatus] = useState<DraftStatus>("draft");
@@ -153,25 +160,25 @@ export function Studio() {
   useEffect(() => {
     const raw = sessionStorage.getItem("perch:studio-draft-id");
     if (!raw) return;
+    // Rows load after the first render, so keep the request until then.
+    if (drafts.loading) return;
     sessionStorage.removeItem("perch:studio-draft-id");
     const d = drafts.rows.find((x) => x.id === Number(raw));
     if (d) loadDraft(d);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drafts.rows]);
+  }, [drafts.rows, drafts.loading]);
 
   function loadDraft(d: Draft) {
     setEditingId(d.id);
     setStatus(d.status);
     setBody(d.body);
-    if (d.angle?.startsWith("pillar:")) {
-      setPillar(d.angle.slice(7));
-      setAngle(null);
-    } else setAngle(d.angle);
+    setPillar(draftPillar(d) ?? "");
+    setAngle(d.angle?.startsWith("pillar:") ? null : d.angle);
     setSourceUrl(d.source_url);
     setIdeaId(d.idea_id);
     setPlannedAt(d.planned_at ? toLocalInput(d.planned_at) : "");
     setPickedHook(null);
-    setFirstReply("");
+    setFirstReply(d.angle === "quote" ? "" : d.source_url ?? "");
     setMessage(null);
     try {
       const h = d.hook_options ? (JSON.parse(d.hook_options) as string[]) : [];
@@ -269,7 +276,8 @@ export function Studio() {
       status: next,
       angle: angle ?? (pillar ? "pillar:" + pillar : null),
       idea_id: ideaId,
-      source_url: sourceUrl,
+      pillar,
+      source_url: angle === "quote" ? sourceUrl : firstReply.trim() || null,
       hook_options: JSON.stringify(hooks.filter((h) => h.trim())),
       preflight_score: result.score,
       preflight_flags: JSON.stringify(result.flags),
@@ -278,6 +286,7 @@ export function Studio() {
     });
     setEditingId(saved.id);
     setStatus(next);
+    await syncIdeaForDraft(saved.id, next);
     setMessage({ tone: "ok", text: next === "ready" ? "Saved as ready in the queue." : "Draft saved." });
   };
 
@@ -287,7 +296,7 @@ export function Studio() {
     for (const s of split) {
       if (!s.body.trim()) continue;
       const r = scoreDraft(s.body, { publishedAt: posts.rows.map((p) => p.published_at), now });
-      await drafts.save({ body: s.body, angle: s.angle, idea_id: id, status: "draft", preflight_score: r.score, preflight_flags: JSON.stringify(r.flags), created_at: nowIso, updated_at: nowIso });
+      await drafts.save({ body: s.body, angle: s.angle, pillar, idea_id: id, status: "draft", preflight_score: r.score, preflight_flags: JSON.stringify(r.flags), created_at: nowIso, updated_at: nowIso });
     }
     setMessage({ tone: "ok", text: "Saved the split posts to the queue." });
   };
@@ -390,7 +399,7 @@ export function Studio() {
           <div className="studio-main">
             {seed?.context && (
               <Notice>
-                Quote-tweet seed from Scout{sourceUrl ? " (" + sourceUrl + ")" : ""}: {seed.context}
+                <strong>{seed.label ?? "From your plan"}</strong>: {seed.context}
               </Notice>
             )}
 
@@ -469,11 +478,11 @@ export function Studio() {
                   </button>
                   {numberedThread(body) && <span className="studio-thread-chip">Looks like a thread</span>}
                 </div>
-                <div className={"studio-counter studio-counter-" + cTone} title={chars > 280 ? "Over 280 characters needs a Premium long post" : "Characters and lines"}>
+                <div className={"studio-counter studio-counter-" + cTone} title={chars > charLimit ? "Over " + charLimit + " characters needs a Premium long post" : "Characters and lines"}>
                   <span className="studio-counter-track" aria-hidden>
-                    <span className="studio-counter-fill" style={{ width: Math.min(100, (chars / 280) * 100) + "%" }} />
+                    <span className="studio-counter-fill" style={{ width: Math.min(100, (chars / charLimit) * 100) + "%" }} />
                   </span>
-                  <span className="tabular-nums"><strong>{chars}</strong> <span className="muted">/ 280 chars</span></span>
+                  <span className="tabular-nums"><strong>{chars}</strong> <span className="muted">/ {charLimit} chars</span></span>
                   <span className="studio-counter-sep">·</span>
                   <span className="tabular-nums">{lines} {lines === 1 ? "line" : "lines"}</span>
                 </div>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { deleteRow, listRows, upsertRow } from "./storage";
-import type { TableName } from "./types";
+import { IDEAS_CHANGED_EVENT, deleteRow, listIdeas, listRows, upsertRow } from "./storage";
+import type { Idea, TableName } from "./types";
 import { subscribeDbChanges } from "./dbReload";
 
 export function useRows<T extends { id: number }>(table: TableName) {
@@ -45,6 +45,37 @@ export function useRows<T extends { id: number }>(table: TableName) {
   );
 
   return { rows, loading, error, reload, save, remove };
+}
+
+/** Live Idea Bank rows. Writes go through the functions in storage.ts, which trigger a refresh here. */
+export function useIdeas() {
+  const [ideas, setIdeas] = useState<Idea[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      setIdeas(await listIdeas());
+      setError(null);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+    const onChange = () => void reload();
+    window.addEventListener(IDEAS_CHANGED_EVENT, onChange);
+    const off = subscribeDbChanges(onChange);
+    return () => {
+      window.removeEventListener(IDEAS_CHANGED_EVENT, onChange);
+      off();
+    };
+  }, [reload]);
+
+  return { ideas, loading, error, reload };
 }
 
 export function useNow(intervalMs = 1000) {

@@ -40,7 +40,28 @@ export interface ScoutItem {
   views: number | null;
   views_per_hour: number | null;
   lane: string | null;
+  /** When the post was captured or its views were last checked. */
   saved_at: string;
+  why?: string;
+  quote_angle?: string;
+  original_angle?: string;
+}
+
+export type IdeaStatus = "idea" | "drafting" | "ready" | "posted";
+export type IdeaSource = "manual" | "scout" | "rss" | "reply" | "measure" | "quick-capture";
+
+/** Channel-neutral idea. The id is text; linked_draft_id holds a draft id as text. */
+export interface Idea {
+  id: string;
+  title: string;
+  notes: string;
+  pillar: string;
+  source: IdeaSource;
+  source_url: string;
+  status: IdeaStatus;
+  linked_draft_id: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export type DraftStatus = "draft" | "ready" | "published";
@@ -60,6 +81,9 @@ export interface Draft {
   source_url: string | null;
   created_at: string;
   updated_at: string;
+  channel?: string;
+  pillar?: string;
+  parent_post_id?: string | null;
 }
 
 export interface PublishedPost {
@@ -75,6 +99,10 @@ export interface PublishedPost {
   reposts: number | null;
   bookmarks: number | null;
   is_v2_candidate: number;
+  channel?: string;
+  pillar?: string;
+  parent_post_id?: string | null;
+  visual_path?: string | null;
 }
 
 export interface DailyMetric {

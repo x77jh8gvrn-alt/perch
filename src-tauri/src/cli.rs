@@ -1,7 +1,7 @@
 //! Local perch-cli agent bridge. Reads and writes the same SQLite database as the
 //! Perch GUI, reusing the app's migrations (db) and perch.plan.v1 import (plans).
 
-use crate::{db, plans};
+use crate::{db, ideas, plans};
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -30,6 +30,12 @@ COMMANDS:
   checklist uncheck <key|id>               Mark a checklist item not done
   draft list [--status draft|ready|published]
   draft add --text \"...\" [--pillar P] [--kind K] [--status S] [--planned-at ISO]
+  idea list [--status idea|drafting|ready|posted] [--pillar P] [--source S]
+  idea add --title \"...\" [--notes N] [--pillar P] [--source-url URL] [--status S]
+           [--source manual|scout|rss|reply|measure|quick-capture]
+  idea status <id> <idea|drafting|ready|posted>
+                                           Move an idea (a unique id prefix works)
+  idea delete <id>                         Delete an idea
   metrics log [--date YYYY-MM-DD] [--followers N] [--replies N] [--originals N]
   metrics list                             List logged daily metrics
   snapshot ...                             Alias for metrics log
@@ -514,6 +520,7 @@ fn draft_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out,
             let mut row = Map::new();
             row.insert("profile_id".into(), json!(1));
             row.insert("body".into(), json!(body));
+            row.insert("pillar".into(), json!(pillar.as_deref().unwrap_or("").trim()));
             row.insert("angle".into(), angle.map(Value::String).unwrap_or(Value::Null));
             row.insert("status".into(), json!(status));
             row.insert("planned_at".into(), planned.map(Value::String).unwrap_or(Value::Null));
@@ -524,6 +531,73 @@ fn draft_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out,
             Ok(Out { json: saved, text })
         }
         other => Err(format!("unknown draft command '{other}' (list, add)")),
+    }
+}
+
+fn idea_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out, String> {
+    let no_extra = |args: &[String]| match args.first() {
+        Some(a) => Err(format!("unexpected argument '{a}'")),
+        None => Ok(()),
+    };
+    match sub {
+        "list" => {
+            let status = take_opt(&mut args, "--status")?;
+            let pillar = take_opt(&mut args, "--pillar")?;
+            let source = take_opt(&mut args, "--source")?;
+            no_extra(&args)?;
+            let is = |i: &Value, key: &str, want: &Option<String>| want.as_deref().map(|w| i[key].as_str().unwrap_or("").eq_ignore_ascii_case(w.trim())).unwrap_or(true);
+            let rows: Vec<Value> = ideas::list(conn)?
+                .into_iter()
+                .filter(|i| is(i, "status", &status) && is(i, "pillar", &pillar) && is(i, "source", &source))
+                .collect();
+            let mut text = format!("{} idea{}\n", rows.len(), if rows.len() == 1 { "" } else { "s" });
+            for i in &rows {
+                let short: String = s(&i["title"]).replace('\n', " ").chars().take(80).collect();
+                text.push_str(&format!("  {}  {:<8} {:<13} {}\n", s(&i["id"]), s(&i["status"]), s(&i["source"]), short));
+            }
+            Ok(Out { json: json!(rows), text })
+        }
+        "add" => {
+            let mut row = Map::new();
+            for (flag, key) in [("--notes", "notes"), ("--pillar", "pillar"), ("--source-url", "source_url"), ("--source", "source"), ("--status", "status")] {
+                if let Some(v) = take_opt(&mut args, flag)? {
+                    row.insert(key.into(), json!(v));
+                }
+            }
+            let title = match take_opt(&mut args, "--title")? {
+                Some(t) => {
+                    no_extra(&args)?;
+                    t
+                }
+                None if args.is_empty() => return Err("usage: perch-cli idea add --title \"...\" [--notes N] [--pillar P] [--source S] [--source-url URL]".into()),
+                None => match args.iter().find(|a| a.starts_with("--")) {
+                    Some(flag) => return Err(format!("unexpected argument '{flag}'")),
+                    None => args.join(" "),
+                },
+            };
+            row.insert("title".into(), json!(title));
+            let saved = ideas::upsert(conn, &row)?;
+            let text = format!("Added idea {} ({})\n", s(&saved["id"]), s(&saved["status"]));
+            Ok(Out { json: saved, text })
+        }
+        "status" => {
+            let [id, status] = args.as_slice() else {
+                return Err("usage: perch-cli idea status <id> <idea|drafting|ready|posted>".into());
+            };
+            let id = ideas::resolve_id(conn, id)?;
+            let saved = ideas::set_status(conn, &id, status)?;
+            let text = format!("Idea {id} is now {}\n", s(&saved["status"]));
+            Ok(Out { json: saved, text })
+        }
+        "delete" => {
+            let [id] = args.as_slice() else {
+                return Err("usage: perch-cli idea delete <id>".into());
+            };
+            let id = ideas::resolve_id(conn, id)?;
+            ideas::delete(conn, &id)?;
+            Ok(Out { json: json!({ "deleted": id }), text: format!("Deleted idea {id}\n") })
+        }
+        other => Err(format!("unknown idea command '{other}' (list, add, status, delete)")),
     }
 }
 
@@ -624,6 +698,7 @@ pub fn run_cli(argv: &[String]) -> (String, i32) {
             "milestone" | "milestones" => milestone_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
             "checklist" => checklist_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
             "draft" | "drafts" => draft_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
+            "idea" | "ideas" => idea_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
             "metrics" => metrics_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
             "snapshot" => metrics_log(&conn, tail),
             other => Err(format!("unknown command '{other}'. Run perch-cli help.")),
@@ -788,6 +863,35 @@ mod tests {
         let (out, code) = run_cli(&["--db".into(), dbp.to_string_lossy().into_owned(), "status".into()]);
         assert_eq!(code, 0);
         assert!(out.contains("Followers:   1250"));
+        let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
+    }
+
+    #[test]
+    fn idea_add_list_status_delete() {
+        let dbp = temp_db("ideas");
+        let (a, c) = run(&dbp, &["idea", "add", "--title", "Bangkok vs Oslo", "--pillar", "Contrasts", "--source", "scout", "--source-url", "https://x.com/a/status/1"]);
+        assert_eq!(c, 0, "{a}");
+        assert_eq!(a["status"], "idea");
+        assert_eq!(a["source_url"], "https://x.com/a/status/1");
+        let (b, c) = run(&dbp, &["idea", "add", "plain", "words"]);
+        assert_eq!(c, 0);
+        assert_eq!(b["title"], "plain words");
+        assert_eq!(b["source"], "manual");
+        assert_eq!(run(&dbp, &["idea", "add"]).1, 1);
+        assert_eq!(run(&dbp, &["idea", "add", "--title", "x", "--source", "fax"]).1, 1);
+        assert_eq!(run(&dbp, &["idea", "add", "x", "--bogus"]).1, 1);
+
+        let id = a["id"].as_str().unwrap();
+        let (m, c) = run(&dbp, &["idea", "status", &id[..20], "ready"]);
+        assert_eq!(c, 0, "{m}");
+        assert_eq!(m["status"], "ready");
+        assert_eq!(run(&dbp, &["idea", "status", id, "bogus"]).1, 1);
+        let (l, _) = run(&dbp, &["idea", "list", "--status", "ready", "--pillar", "contrasts"]);
+        assert_eq!(l.as_array().unwrap().len(), 1);
+        assert_eq!(run(&dbp, &["idea", "list"]).0.as_array().unwrap().len(), 2);
+        assert_eq!(run(&dbp, &["idea", "delete", id]).1, 0);
+        assert_eq!(run(&dbp, &["idea", "delete", id]).1, 1);
+        assert_eq!(run(&dbp, &["idea", "list"]).0.as_array().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
     }
 

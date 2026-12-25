@@ -1,3 +1,4 @@
+import { X_CHAR_LIMIT, X_LINK_LENGTH, X_PREMIUM_CHAR_LIMIT } from "./channels/xRules";
 import { collidesWithSpacing } from "./spacing";
 
 export type CheckStatus = "pass" | "warn" | "fail";
@@ -50,7 +51,7 @@ export function weightedLength(text: string): number {
   // X counts most URLs as 23 characters and non-Latin wide characters as 2.
   let n = 0;
   const withoutUrls = text.replace(/https?:\/\/\S+/g, () => {
-    n += 23;
+    n += X_LINK_LENGTH;
     return "";
   });
   for (const ch of withoutUrls) {
@@ -67,7 +68,7 @@ export function firstLine(text: string): string {
 function checkLength(text: string, limit: number): PreflightCheck {
   const n = weightedLength(text.trim());
   if (n === 0) return { id: "length", label: "Character count", status: "fail", detail: "The post is empty." };
-  if (n > 25000) return { id: "length", label: "Character count", status: "fail", detail: n + " characters exceeds the 25,000 limit." };
+  if (n > X_PREMIUM_CHAR_LIMIT) return { id: "length", label: "Character count", status: "fail", detail: n + " characters exceeds the 25,000 limit." };
   if (n > limit)
     return { id: "length", label: "Character count", status: "warn", detail: n + " characters. Over " + limit + " needs a Premium long post." };
   return { id: "length", label: "Character count", status: "pass", detail: n + " / " + limit + " characters." };
@@ -122,7 +123,7 @@ const WEIGHT: Record<CheckStatus, number> = { pass: 1, warn: 0.5, fail: 0 };
 /** Maxim Pre-Flight Scorer: 0-100 plus one result per check. */
 export function scoreDraft(text: string, opts: PreflightOptions = {}): PreflightResult {
   const checks = [
-    checkLength(text, opts.limit ?? 280),
+    checkLength(text, opts.limit ?? X_CHAR_LIMIT),
     checkRhythm(text),
     checkHashtags(text),
     checkLinks(text),

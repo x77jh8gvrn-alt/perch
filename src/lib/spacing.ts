@@ -1,9 +1,11 @@
+import { X_AUDITION_HOURS, X_SPACING_HOURS } from "./channels/xRules";
+
 export const HOUR_MS = 60 * 60 * 1000;
-export const SPACING_HOURS = 4;
-export const AUDITION_HOURS = 2;
+export const SPACING_HOURS = X_SPACING_HOURS;
+export const AUDITION_HOURS = X_AUDITION_HOURS;
 export const REPLY_CAP = 80;
 export const EXPIRY_HOURS = 48;
-export const MOVING_TRAIN_HOURS = 2;
+export const MOVING_TRAIN_HOURS = X_AUDITION_HOURS;
 
 function toMs(value: string | number | Date): number {
   return value instanceof Date ? value.getTime() : new Date(value).getTime();

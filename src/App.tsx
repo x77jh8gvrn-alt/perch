@@ -1,16 +1,21 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { BarChart3, CalendarClock, Command as CommandIcon, Image, Moon, Radar, Settings as SettingsIcon, Sun, PenLine, Target, ArrowDownCircle } from "lucide-react";
 import { Plan } from "./modules/Plan";
 import { CommandPalette, type Command } from "./modules/CommandPalette";
-import { Scout } from "./modules/Scout";
+import { Scout, type ScoutTab } from "./modules/Scout";
+import { NEW_IDEA_KEY } from "./modules/IdeaBank";
 import { Studio } from "./modules/Studio";
 import { Visuals } from "./modules/Visuals";
 import { Rhythm } from "./modules/Rhythm";
 import { Measure } from "./modules/Measure";
 import { Settings } from "./modules/Settings";
-import { downloadText, exportBackup, isTauri } from "./lib/storage";
-import { exportPlanBundle } from "./lib/plans";
-import { useLocalSetting } from "./lib/hooks";
+import { downloadText, exportBackup, isTauri, listenNative } from "./lib/storage";
+import { activePlan, exportPlanBundle, planPillars } from "./lib/plans";
+import { useLocalSetting, useRows } from "./lib/hooks";
+import { runScout, startScoutAutoRefresh } from "./lib/scoutRunner";
+import { QUICK_CAPTURE_EVENT, isQuickCaptureKey } from "./lib/quickCapture";
+import { QuickCaptureModal } from "./components/QuickCaptureModal";
+import type { GrowthPlan } from "./lib/types";
 import { useUpdaterState } from "./lib/useUpdater";
 import { openUpdateModal, runUpdateCheck, startUpdateWatcher, updateBadgeLabel } from "./lib/updater";
 import { UpdateModal } from "./components/UpdateModal";
@@ -18,7 +23,6 @@ import { UpdateModal } from "./components/UpdateModal";
 type View = "plan" | "scout" | "studio" | "visuals" | "rhythm" | "measure";
 
 export const PLAN_IMPORT_EVENT = "perch:open-plan-import";
-export const SCOUT_RUN_EVENT = "perch:run-grok-scout";
 
 const NAV: { id: View; label: string; step: string; icon: typeof Radar }[] = [
   { id: "plan", label: "Plan", step: "00", icon: Target },
@@ -33,6 +37,11 @@ export default function App() {
   const [view, setView] = useState<View>("plan");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [scoutTab, setScoutTab] = useState<ScoutTab>("radar");
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [captured, setCaptured] = useState<string | null>(null);
+  const plans = useRows<GrowthPlan>("growth_plans");
+  const pillars = useMemo(() => planPillars(activePlan(plans.rows)), [plans.rows]);
   const [theme, setTheme] = useLocalSetting<"light" | "dark" | "system">("theme", "system");
   const updater = useUpdaterState();
   const updateBadge = updateBadgeLabel(updater);
@@ -40,6 +49,35 @@ export default function App() {
   // Automatic update checks: 3s after launch, on window focus (max every 30 min), every 3 hours.
   // A found update sends a native notification and opens the small update modal.
   useEffect(() => startUpdateWatcher(), []);
+
+  // Scout's 15-minute refresh runs here, so it keeps going on every tab. Off until switched on in Scout.
+  useEffect(() => startScoutAutoRefresh(), []);
+
+  const openCapture = useCallback(() => {
+    setPaletteOpen(false);
+    setCaptureOpen(true);
+  }, []);
+
+  // ⌥⇧P pressed in any app: the Rust core brings Perch forward and sends this event.
+  useEffect(() => listenNative(QUICK_CAPTURE_EVENT, openCapture), [openCapture]);
+
+  useEffect(() => {
+    if (!captured) return;
+    const t = setTimeout(() => setCaptured(null), 5000);
+    return () => clearTimeout(t);
+  }, [captured]);
+
+  const openScout = (tab: ScoutTab) => {
+    setScoutTab(tab);
+    setView("scout");
+  };
+
+  const openDraft = (id: number, seed?: { context?: string; label?: string }) => {
+    if (seed) sessionStorage.setItem("perch:studio-seed", JSON.stringify(seed));
+    else sessionStorage.removeItem("perch:studio-seed");
+    sessionStorage.setItem("perch:studio-draft-id", String(id));
+    setView("studio");
+  };
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -54,6 +92,11 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isQuickCaptureKey(e)) {
+        e.preventDefault();
+        openCapture();
+        return;
+      }
       if (!(e.metaKey || e.ctrlKey)) return;
       if (e.key === ",") {
         e.preventDefault();
@@ -72,9 +115,21 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [openCapture]);
 
   const commands: Command[] = [
+    { id: "quick-capture", label: "Quick capture an idea", hint: "⌥⇧P", run: openCapture },
+    { id: "idea-bank", label: "Open Idea Bank", hint: "01 Scout", run: () => openScout("ideas") },
+    {
+      id: "new-idea",
+      label: "New idea",
+      hint: "Idea Bank",
+      run: () => {
+        sessionStorage.setItem(NEW_IDEA_KEY, "1");
+        openScout("ideas");
+        window.dispatchEvent(new Event(NEW_IDEA_KEY));
+      },
+    },
     ...NAV.map((n) => ({ id: "go-" + n.id, label: `Go to ${n.step} ${n.label}`, hint: "Navigate", run: () => setView(n.id) })),
     {
       id: "new-draft",
@@ -91,9 +146,8 @@ export default function App() {
       label: "Run Live Grok Scout",
       hint: "01 Scout · x_search",
       run: () => {
-        sessionStorage.setItem("perch:run-grok-scout", "1");
-        setView("scout");
-        setTimeout(() => window.dispatchEvent(new Event(SCOUT_RUN_EVENT)), 50);
+        openScout("radar");
+        void runScout();
       },
     },
     {
@@ -139,6 +193,8 @@ export default function App() {
   ];
 
   const current = NAV.find((n) => n.id === view) ?? NAV[0];
+  // These modules draw their own top bar with controls.
+  const ownHeader = view === "scout" || view === "studio" || view === "visuals";
   const dark = typeof document !== "undefined" && document.documentElement.classList.contains("dark");
 
   return (
@@ -198,7 +254,7 @@ export default function App() {
         </div>
       </aside>
       <main className="flex min-w-0 flex-1 flex-col">
-        {view !== "visuals" && view !== "studio" && (
+        {!ownHeader && (
           <header className="flex h-12 shrink-0 items-center border-b px-6" style={{ borderColor: "var(--border)", background: "color-mix(in srgb, var(--sidebar) 60%, var(--bg))" }} data-tauri-drag-region>
             <h1 className="flex items-center text-[14px] font-semibold">
               <span className="muted mr-2 tabular-nums">{current.step}</span>
@@ -213,17 +269,14 @@ export default function App() {
             {view === "plan" && <span className="plan-autosave-pill ml-auto">Local plan · autosaved</span>}
           </header>
         )}
-        <div className={view === "visuals" || view === "studio" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "flex-1 overflow-y-auto p-6"}>
+        <div className={ownHeader ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "flex-1 overflow-y-auto p-6"}>
           {view === "plan" && <Plan onOpenStudio={() => setView("studio")} />}
-          {view === "scout" && <Scout onOpenStudio={() => setView("studio")} />}
+          {view === "scout" && <Scout tab={scoutTab} onTab={setScoutTab} onQuickCapture={openCapture} onOpenDraft={openDraft} />}
           {view === "studio" && <Studio />}
           {view === "visuals" && <Visuals />}
           {view === "rhythm" && (
             <Rhythm
-              onEditDraft={(id) => {
-                sessionStorage.setItem("perch:studio-draft-id", String(id));
-                setView("studio");
-              }}
+              onEditDraft={(id) => openDraft(id)}
             />
           )}
           {view === "measure" && <Measure onOpenStudio={() => setView("studio")} />}
@@ -231,6 +284,22 @@ export default function App() {
       </main>
       {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} />}
       <UpdateModal />
+      {captureOpen && (
+        <QuickCaptureModal
+          pillars={pillars}
+          onClose={() => setCaptureOpen(false)}
+          onSaved={(idea) => {
+            setCaptureOpen(false);
+            setCaptured(idea.title);
+          }}
+        />
+      )}
+      {captured && (
+        <div className="qc-toast" role="status">
+          <span className="truncate">Saved to Idea Bank: {captured}</span>
+          <button className="studio-mini-btn" onClick={() => { setCaptured(null); openScout("ideas"); }}>View</button>
+        </div>
+      )}
       {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
     </div>
   );

@@ -2,12 +2,14 @@ mod ai;
 pub mod db;
 mod feeds;
 mod grok;
+pub mod ideas;
 pub mod plans;
 pub mod cli;
 mod secrets;
 
 use db::Db;
 use serde_json::{Map, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{Manager, State};
 
@@ -193,6 +195,68 @@ fn export_plan_bundle(state: State<'_, Db>, plan_id: Option<i64>) -> Result<Valu
     plans::export_bundle(&*lock(&state)?, plan_id)
 }
 
+// ---- Idea Bank ----
+
+#[tauri::command]
+fn list_ideas(state: State<'_, Db>) -> Result<Vec<Value>, String> {
+    ideas::list(&*lock(&state)?)
+}
+
+#[tauri::command]
+fn upsert_idea(state: State<'_, Db>, idea: Map<String, Value>) -> Result<Value, String> {
+    ideas::upsert(&*lock(&state)?, &idea)
+}
+
+#[tauri::command]
+fn update_idea_status(state: State<'_, Db>, id: String, status: String) -> Result<Value, String> {
+    ideas::set_status(&*lock(&state)?, &id, &status)
+}
+
+#[tauri::command]
+fn delete_idea(state: State<'_, Db>, id: String) -> Result<(), String> {
+    ideas::delete(&*lock(&state)?, &id)
+}
+
+// ---- Quick capture global shortcut ----
+
+pub const QUICK_CAPTURE_EVENT: &str = "perch://open-quick-capture";
+
+/// Whether the system-wide shortcut was registered.
+struct QuickCaptureShortcut(AtomicBool);
+
+#[tauri::command]
+fn quick_capture_shortcut_active(state: State<'_, QuickCaptureShortcut>) -> bool {
+    state.0.load(Ordering::Relaxed)
+}
+
+/// Registers Option+Shift+P system-wide. Pressing it brings Perch forward and opens Quick capture.
+/// The caller treats an error as "not available": the in-app shortcut keeps working.
+#[cfg(desktop)]
+fn register_quick_capture_shortcut(app: &tauri::AppHandle) -> Result<(), String> {
+    use tauri::Emitter;
+    use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+    app.plugin(tauri_plugin_global_shortcut::Builder::new().build()).map_err(|e| e.to_string())?;
+    let shortcut = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyP);
+    app.global_shortcut()
+        .on_shortcut(shortcut, |app, _, event| {
+            if event.state != ShortcutState::Pressed {
+                return;
+            }
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+            let _ = app.emit(QUICK_CAPTURE_EVENT, ());
+        })
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(desktop))]
+fn register_quick_capture_shortcut(_app: &tauri::AppHandle) -> Result<(), String> {
+    Err("global shortcuts are only available on desktop".into())
+}
+
 pub const DB_CHANGED_EVENT: &str = "perch://db-changed";
 const DB_WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1500);
 
@@ -241,6 +305,15 @@ pub fn run() {
             let conn = db::open(&dir.join("perch.db")).map_err(std::io::Error::other)?;
             app.manage(Db(Mutex::new(conn)));
             spawn_db_watcher(app.handle().clone(), dir.join("perch.db"));
+            // Another app may own the shortcut, or the session may not allow one. Perch still starts.
+            let shortcut_active = match register_quick_capture_shortcut(app.handle()) {
+                Ok(()) => true,
+                Err(e) => {
+                    eprintln!("Quick capture global shortcut is unavailable: {e}");
+                    false
+                }
+            };
+            app.manage(QuickCaptureShortcut(AtomicBool::new(shortcut_active)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -269,7 +342,12 @@ pub fn run() {
             milestone_delete,
             import_plan_bundle,
             validate_plan_bundle,
-            export_plan_bundle
+            export_plan_bundle,
+            list_ideas,
+            upsert_idea,
+            update_idea_status,
+            delete_idea,
+            quick_capture_shortcut_active
         ])
         .run(tauri::generate_context!())
         .expect("error while running Perch");
