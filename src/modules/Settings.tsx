@@ -6,6 +6,7 @@ import { Notice, errorMessage } from "../components/ui";
 import { useLocalSetting } from "../lib/hooks";
 import { databasePath, downloadText, exportBackup, isTauri, secretDelete, secretExists, secretSet } from "../lib/storage";
 import type { Provider } from "../lib/types";
+import { XPublishSettings } from "./XPublishSettings";
 import { subscribeDbChanges } from "../lib/dbReload";
 
 const PROVIDERS: [Provider, string, string][] = [
@@ -129,6 +130,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
         )}
 
         {msg && <div className="mb-3"><Notice tone={msg.tone}>{msg.text}</Notice></div>}
+
+        <XPublishSettings />
 
         <div className="mt-4 border-t pt-4" style={{ borderColor: "var(--border)" }}>
           <span className="label">App updates</span>

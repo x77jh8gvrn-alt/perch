@@ -130,6 +130,11 @@ export function groupIdeas(ideas: Idea[]): Record<IdeaStatus, Idea[]> {
   return out;
 }
 
+/** Ideas still to be written: untouched ones and those being drafted, newest first. */
+export function openIdeas(ideas: Idea[]): Idea[] {
+  return ideas.filter((i) => i.status === "idea" || i.status === "drafting").sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+}
+
 /** Already saved from this link, so the same headline or post is not saved twice. */
 export function savedSourceUrls(ideas: Idea[]): Set<string> {
   return new Set(ideas.map((i) => i.source_url).filter(Boolean));

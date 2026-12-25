@@ -21,7 +21,12 @@ import {
   Upload,
 } from "lucide-react";
 import { Card, Empty, Notice, errorMessage, fmtNum } from "../components/ui";
-import { useNow, useRows } from "../lib/hooks";
+import { StreakChip, StreakDots } from "../components/StreakChip";
+import { useNow, usePostingSlots, useRows, useStreakPauses } from "../lib/hooks";
+import { clock, postingStreak, type PostingStreak, type RhythmData } from "../lib/rhythmView";
+import { originalSteps, type OriginalStep } from "../lib/planLinks";
+import { draftPreview } from "../lib/studioView";
+import type { RhythmFocus } from "./Rhythm";
 import { downloadText, grokAuditHandle, grokGeneratePlan, type GrokAuditResult } from "../lib/storage";
 import { localDay, spacingStatus } from "../lib/spacing";
 import {
@@ -41,7 +46,7 @@ import {
   setActivePlan,
 } from "../lib/plans";
 import { currentFocus } from "../lib/measureView";
-import type { BatchReview, DailyMetric, GrowthPlan, PlanMilestone, PublishedPost } from "../lib/types";
+import type { BatchReview, DailyMetric, Draft, GrowthPlan, PlanMilestone, PublishedPost } from "../lib/types";
 import {
   activeMilestoneIndex,
   fallbackDaysLabel,
@@ -69,12 +74,21 @@ function Pill({ tone = "slate", children, className = "", title }: { tone?: Tone
 
 const PILLAR_TONES: Tone[] = ["violet", "cyan", "indigo", "emerald"];
 
-export function Plan({ onOpenStudio }: { onOpenStudio: () => void }) {
+interface PlanLinks {
+  onOpenStudio: () => void;
+  onOpenDraft: (id: number) => void;
+  onOpenRhythm: (focus: RhythmFocus) => void;
+}
+
+export function Plan({ onOpenStudio, onOpenDraft, onOpenRhythm }: PlanLinks) {
   const plans = useRows<GrowthPlan>("growth_plans");
   const milestones = useRows<PlanMilestone>("plan_milestones");
   const daily = useRows<DailyMetric>("daily_metrics");
   const posts = useRows<PublishedPost>("published_posts");
   const reviews = useRows<BatchReview>("batch_reviews");
+  const drafts = useRows<Draft>("drafts");
+  const slots = usePostingSlots();
+  const pauses = useStreakPauses();
   const now = useNow(60_000);
   const weekFocus = currentFocus(reviews.rows, now);
   const [builderOpen, setBuilderOpen] = useState(false);
@@ -86,6 +100,8 @@ export function Plan({ onOpenStudio }: { onOpenStudio: () => void }) {
     () => (plan ? milestones.rows.filter((m) => m.plan_id === plan.id).sort((a, b) => a.sort_order - b.sort_order || a.week_number - b.week_number) : []),
     [milestones.rows, plan],
   );
+
+  const rhythm = useMemo<RhythmData>(() => ({ slots: slots.rows, drafts: drafts.rows, posts: posts.rows }), [slots.rows, drafts.rows, posts.rows]);
 
   return (
     <div className="plan-page space-y-4">
@@ -112,6 +128,7 @@ export function Plan({ onOpenStudio }: { onOpenStudio: () => void }) {
           <GoalHero
             plan={plan}
             daily={daily.rows}
+            streak={postingStreak({ posts: posts.rows, target: plan.daily_post_target, pauses: pauses.rows, planStart: plan.start_date, now })}
             now={now}
             actions={
               <>
@@ -135,7 +152,7 @@ export function Plan({ onOpenStudio }: { onOpenStudio: () => void }) {
               </span>
             </section>
           )}
-          <TodayExecution plan={plan} daily={daily.rows} posts={posts.rows} now={now} milestones={planMilestones} onOpenStudio={onOpenStudio} />
+          <TodayExecution plan={plan} daily={daily.rows} rhythm={rhythm} now={now} milestones={planMilestones} onOpenStudio={onOpenStudio} onOpenDraft={onOpenDraft} onOpenRhythm={onOpenRhythm} />
           <Roadmap plan={plan} milestones={planMilestones} save={milestones.save} remove={milestones.remove} now={now} />
           <div className="grid gap-4 xl:grid-cols-2">
             <HookBank plan={plan} onOpenStudio={onOpenStudio} />
@@ -184,7 +201,7 @@ function PlanSwitcher({ plans, active, onChange }: { plans: GrowthPlan[]; active
   );
 }
 
-function GoalHero({ plan, daily, now, actions }: { plan: GrowthPlan; daily: DailyMetric[]; now: number; actions: ReactNode }) {
+function GoalHero({ plan, daily, streak, now, actions }: { plan: GrowthPlan; daily: DailyMetric[]; streak: PostingStreak; now: number; actions: ReactNode }) {
   const current = latestFollowers(daily, plan.start_followers);
   const pace = planPace(plan, current, now);
   const pillars = planPillars(plan);
@@ -195,12 +212,21 @@ function GoalHero({ plan, daily, now, actions }: { plan: GrowthPlan; daily: Dail
 
   return (
     <section className="panel plan-hero">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+      <div className="plan-hero-top">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
           <h2 className="plan-hero-title">{plan.name}</h2>
           <Pill tone="indigo" className="plan-pill-day">
             <CalendarDays size={12} /> {dayLabel}
           </Pill>
+          {pace.day > 0 && (
+            <div className="plan-streak">
+              <StreakChip streak={streak} />
+              <StreakDots streak={streak} />
+              <span className="plan-streak-goal">
+                <strong>{streak.weekOriginals} / {streak.weekOriginalsGoal}</strong> originals this week
+              </span>
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">{actions}</div>
       </div>
@@ -326,21 +352,58 @@ function StatusIcon({ state }: { state: "done" | "attention" | "idle" }) {
   );
 }
 
+/** One original of today's target. The whole row opens the slot or draft that completes it. */
+function OriginalRow({ n, step, onOpenStudio, onOpenDraft, onOpenRhythm }: { n: number; step: OriginalStep } & PlanLinks) {
+  const view = (() => {
+    switch (step.kind) {
+      case "post":
+        return { state: "done" as const, what: "Posted " + clock(step.at), text: draftPreview(step.post), go: "Open in Rhythm", run: () => onOpenRhythm({ tab: "day" }) };
+      case "draft":
+        return {
+          state: "attention" as const,
+          what: (step.past ? "Slot passed, " : "Planned ") + clock(step.at),
+          text: draftPreview(step.draft),
+          go: "Open slot",
+          run: () => onOpenRhythm({ tab: "calendar", draftId: step.draft.id }),
+        };
+      case "slot":
+        return { state: "idle" as const, what: "Open slot " + clock(step.at), text: step.label || "No draft yet", go: "Fill slot", run: () => onOpenRhythm({ tab: "calendar", at: step.at }) };
+      case "studio":
+        return { state: "idle" as const, what: step.draft.status === "ready" ? "Ready, no slot" : "Draft, no slot", text: draftPreview(step.draft), go: "Open in Studio", run: () => onOpenDraft(step.draft.id) };
+      default:
+        return { state: "idle" as const, what: "Nothing planned", text: "Write a new draft", go: "Draft in Studio", run: onOpenStudio };
+    }
+  })();
+  return (
+    <li>
+      <button className={"plan-step plan-step-" + view.state} onClick={view.run}>
+        <span className="plan-step-n tabular-nums">{n}</span>
+        <span className="plan-step-what">{view.what}</span>
+        <span className="plan-step-text">{view.text}</span>
+        <span className="plan-step-go">{view.go} <ArrowRight size={12} /></span>
+      </button>
+    </li>
+  );
+}
+
 function TodayExecution({
   plan,
   daily,
-  posts,
+  rhythm,
   now,
   milestones,
   onOpenStudio,
+  onOpenDraft,
+  onOpenRhythm,
 }: {
   plan: GrowthPlan;
   daily: DailyMetric[];
-  posts: PublishedPost[];
+  rhythm: RhythmData;
   now: number;
   milestones: PlanMilestone[];
-  onOpenStudio: () => void;
-}) {
+} & PlanLinks) {
+  const posts = rhythm.posts;
+  const steps = originalSteps(rhythm, plan.daily_post_target, now);
   const pace = planPace(plan, latestFollowers(daily, plan.start_followers), now);
   const today = localDay(new Date(now));
   const originalsToday = posts.filter((p) => localDay(new Date(p.published_at)) === today).length;
@@ -365,17 +428,14 @@ function TodayExecution({
     attention: boolean;
     action?: ReactNode;
     pill: ReactNode;
+    steps?: OriginalStep[];
   }[] = [
     {
       key: "originals",
       label: `Publish ${plan.daily_post_target} standalone original${plan.daily_post_target === 1 ? "" : "s"}`,
       done: originalsDone,
       attention: !originalsDone,
-      action: (
-        <button className="plan-mini-btn" onClick={onOpenStudio} title="Open 02 Studio to draft today's originals">
-          Draft in Studio <ArrowRight size={12} />
-        </button>
-      ),
+      steps,
       pill: originalsDone ? (
         <Pill tone="emerald"><Check size={11} /> {originalsToday} / {plan.daily_post_target} today</Pill>
       ) : (
@@ -387,6 +447,11 @@ function TodayExecution({
       label: "Keep 4+ hours between posts",
       done: spacing.safe,
       attention: !spacing.safe,
+      action: (
+        <button className="plan-mini-btn" onClick={() => onOpenRhythm({ tab: "day" })} title="Open today in 04 Rhythm & Queue">
+          Today's slots <ArrowRight size={12} />
+        </button>
+      ),
       pill: spacing.safe ? (
         <Pill tone="emerald"><Check size={11} /> Spacing clear</Pill>
       ) : (
@@ -398,6 +463,11 @@ function TodayExecution({
       label: `Stay under ${plan.daily_reply_cap} replies`,
       done: !repliesOver && !repliesClose,
       attention: repliesOver || repliesClose,
+      action: (
+        <button className="plan-mini-btn" onClick={() => onOpenRhythm({ tab: "engage" })} title="Open Engage Radar in 04 Rhythm & Queue">
+          Engage Radar <ArrowRight size={12} />
+        </button>
+      ),
       pill: repliesOver ? (
         <Pill tone="amber"><TriangleAlert size={11} /> {replies} / {plan.daily_reply_cap} today · over cap</Pill>
       ) : repliesClose ? (
@@ -427,13 +497,20 @@ function TodayExecution({
       </header>
       <ul className="plan-exec-list">
         {items.map((item) => (
-          <li key={item.key} className="plan-exec-row">
-            <StatusIcon state={item.done ? "done" : item.attention ? "attention" : "idle"} />
-            <span className="plan-exec-label">{item.label}</span>
-            <span className="plan-exec-right">
-              {item.action}
-              {item.pill}
-            </span>
+          <li key={item.key} className="plan-exec-item">
+            <div className="plan-exec-row">
+              <StatusIcon state={item.done ? "done" : item.attention ? "attention" : "idle"} />
+              <span className="plan-exec-label">{item.label}</span>
+              <span className="plan-exec-right">
+                {item.action}
+                {item.pill}
+              </span>
+            </div>
+            {item.steps && (
+              <ol className="plan-steps">
+                {item.steps.map((s, i) => <OriginalRow key={i} n={i + 1} step={s} onOpenStudio={onOpenStudio} onOpenDraft={onOpenDraft} onOpenRhythm={onOpenRhythm} />)}
+              </ol>
+            )}
           </li>
         ))}
       </ul>

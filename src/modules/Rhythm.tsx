@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { CalendarDays, CalendarPlus, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, ExternalLink, ListOrdered, PenLine, Plus, Radio, Settings2, SunMedium } from "lucide-react";
+import { VisualThumb } from "../components/VisualThumb";
+import { cleanVisual, isVisualFile } from "../lib/draftVisual";
+import { milestoneBands } from "../lib/planLinks";
+import { PublishDialog } from "./PublishDialog";
+import { CalendarDays, CalendarPlus, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, ExternalLink, ListOrdered, PenLine, Plus, Radio, Send, Settings2, SunMedium } from "lucide-react";
 import { Empty, Notice, errorMessage } from "../components/ui";
 import { PillarTag } from "../components/PillarChips";
 import { StreakChip, StreakDots } from "../components/StreakChip";
-import { useNow, usePostingSlots, useReplyRadar, useRows, useStreakPauses } from "../lib/hooks";
+import { useNow, usePostingSlots, useReplyRadar, useRows, useStreakPauses, useXPublish } from "../lib/hooks";
 import { setStreakPauses, upsertPostingSlot } from "../lib/storage";
 import { REPLY_CAP, auditionStatus, formatDuration, localDay, replyCapStatus, spacingStatus } from "../lib/spacing";
 import { activePlan, planPillars, type Pillar } from "../lib/plans";
@@ -32,7 +36,7 @@ import {
   type RhythmData,
   type RhythmEntry,
 } from "../lib/rhythmView";
-import type { DailyMetric, Draft, GrowthPlan, PublishedPost, RadarKind } from "../lib/types";
+import type { DailyMetric, Draft, GrowthPlan, PlanMilestone, PublishedPost, RadarKind } from "../lib/types";
 import { ConfirmDelete, DraftDialog, DraftStatusPill, PauseDialog, SlotManager, SlotPicker, SpacingWarning, whenLabel, type DraftActions, type PendingPlace, type SlotSeed } from "./RhythmDialogs";
 import { EngageRadar } from "./RhythmEngage";
 
@@ -45,7 +49,16 @@ const TABS: { id: RhythmTab; label: string; icon: typeof CalendarDays }[] = [
   { id: "engage", label: "Engage Radar", icon: Radio },
 ];
 
+/** What another tab asks Rhythm to show: a view, plus the draft to open or the empty slot to fill. */
+export interface RhythmFocus {
+  tab: RhythmTab;
+  draftId?: number;
+  at?: number;
+}
+
 interface Props {
+  focus: RhythmFocus | null;
+  onFocusUsed: () => void;
   tab: RhythmTab;
   onTab: (tab: RhythmTab) => void;
   onEditDraft: (id: number) => void;
@@ -61,6 +74,8 @@ interface Board {
   data: RhythmData;
   now: number;
   pillars: Pillar[];
+  plan: GrowthPlan | null;
+  milestones: PlanMilestone[];
   dragging: Draft | null;
   setDragging: (d: Draft | null) => void;
   open: (d: Draft) => void;
@@ -70,11 +85,14 @@ interface Board {
   guard: (work: () => Promise<unknown>) => Promise<void>;
 }
 
-export function Rhythm({ tab, onTab, onEditDraft, onWriteFor, slotSeed, onSlotSeedUsed }: Props) {
+export function Rhythm({ focus, onFocusUsed, tab, onTab, onEditDraft, onWriteFor, slotSeed, onSlotSeedUsed }: Props) {
   const drafts = useRows<Draft>("drafts");
   const posts = useRows<PublishedPost>("published_posts");
   const daily = useRows<DailyMetric>("daily_metrics");
   const plans = useRows<GrowthPlan>("growth_plans");
+  const milestones = useRows<PlanMilestone>("plan_milestones");
+  const direct = useXPublish();
+  const [publishing, setPublishing] = useState<Draft | null>(null);
   const slots = usePostingSlots();
   const pauses = useStreakPauses();
   const radar = useReplyRadar();
@@ -85,13 +103,14 @@ export function Rhythm({ tab, onTab, onEditDraft, onWriteFor, slotSeed, onSlotSe
 
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState<Draft | null>(null);
-  const [openId, setOpenId] = useState<number | null>(null);
-  const [pickAt, setPickAt] = useState<number | null>(null);
+  const [openId, setOpenId] = useState<number | null>(focus?.draftId ?? null);
+  const [pickAt, setPickAt] = useState<number | null>(focus?.at ?? null);
   const [warning, setWarning] = useState<PendingPlace | null>(null);
   const [slotsOpen, setSlotsOpen] = useState<"add" | "manage" | null>(slotSeed ? "add" : null);
   // The open dialog has copied the seed by now, so the next visit starts without it.
   useEffect(() => {
     if (slotSeed) onSlotSeedUsed();
+    if (focus) onFocusUsed();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [pauseOpen, setPauseOpen] = useState(false);
@@ -149,11 +168,15 @@ export function Rhythm({ tab, onTab, onEditDraft, onWriteFor, slotSeed, onSlotSe
     unschedule: (d) => drafts.save({ id: d.id, planned_at: null, updated_at: new Date().toISOString() }),
     compose: copyAndOpenComposer,
     publish: (d) => publishDraft(d.id),
-    remove: (d) => drafts.remove(d.id),
+    direct: direct.ready ? setPublishing : undefined,
+    remove: async (d) => {
+      await drafts.remove(d.id);
+      await cleanVisual(d.visual_path);
+    },
     edit: (d) => onEditDraft(d.id),
   };
 
-  const board: Board = { data, now, pillars, dragging, setDragging, open: (d) => setOpenId(d.id), pick: setPickAt, actions, guard };
+  const board: Board = { data, now, pillars, plan, milestones: milestones.rows, dragging, setDragging, open: (d) => setOpenId(d.id), pick: setPickAt, actions, guard };
   const openDraft = drafts.rows.find((d) => d.id === openId && d.status !== "published");
   const openReplies = radar.rows.filter((r) => r.status === "open").length;
   const streak = postingStreak({ posts: posts.rows, target: plan?.daily_post_target ?? 2, pauses: pauses.rows, planStart: plan?.start_date, now });
@@ -241,6 +264,7 @@ export function Rhythm({ tab, onTab, onEditDraft, onWriteFor, slotSeed, onSlotSe
           onClose={() => setPickAt(null)}
         />
       )}
+      {publishing && <PublishDialog draft={publishing} data={data} onClose={() => setPublishing(null)} />}
       {warning && <SpacingWarning pending={warning} onPlace={(at) => { void schedule(warning.draft, at); setWarning(null); }} onClose={() => setWarning(null)} />}
       {slotsOpen && <SlotManager slots={slots.rows} pillars={pillars} adding={slotsOpen === "add"} initial={slotSeed} onClose={() => setSlotsOpen(null)} />}
       {pauseOpen && (
@@ -310,12 +334,15 @@ function Bar({ ratio, label }: { ratio: number; label: string }) {
 
 // ---------- Calendar ----------
 
+const BAND_TONES = ["violet", "cyan", "indigo", "emerald"];
+
 function Calendar({ board }: { board: Board }) {
   const { data, now } = board;
   const [offset, setOffset] = useState(0);
   const start = weekStart(now, offset);
   const days = weekDays(start);
   const month = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  const bands = milestoneBands(days, board.plan, board.milestones, now);
   return (
     <div className="rh-board">
       <section className="panel rh-cal">
@@ -330,6 +357,22 @@ function Calendar({ board }: { board: Board }) {
             <span className="plan-tone-cyan"><span className="sc-dot" /> Published</span>
           </span>
         </header>
+        {bands.length > 0 && (
+          <div className="rh-bands" aria-label="Plan milestones this week">
+            {bands.map((b) => (
+              <div
+                key={b.milestone.id + "-" + b.start}
+                className={"rh-band plan-tone-" + BAND_TONES[b.index % BAND_TONES.length] + (b.current ? " rh-band-current" : "")}
+                style={{ gridColumn: b.start + 1 + " / span " + b.span }}
+                title={[b.weekLabel, b.title].filter(Boolean).join(": ") + (b.milestone.target_followers ? ". Target " + b.milestone.target_followers.toLocaleString() + " followers" : "")}
+              >
+                <strong>{b.weekLabel}</strong>
+                {b.span > 1 && <span className="truncate">{b.title}</span>}
+                {Number(b.milestone.done) === 1 && <CheckCircle2 size={11} aria-label="Done" />}
+              </div>
+            ))}
+          </div>
+        )}
         <div className="rh-week">
           {days.map((day, i) => {
             const entries = dayEntries(data, day, now);
@@ -419,6 +462,7 @@ function EntryCard({ entry, board }: { entry: RhythmEntry; board: Board }) {
         {entry.kind === "draft" && entry.past && <span className="rh-overdue">Not posted</span>}
         {entry.kind === "post" && <CheckCircle2 size={11} aria-label="Published" />}
       </span>
+      <VisualThumb path={entry.kind === "draft" ? entry.draft.visual_path : entry.post.visual_path} />
       <span className="rh-clamp">{text || "(no text)"}</span>
       {pillar && <span className={"rh-pillar plan-tone-" + pillarTone(pillar, board.pillars)}><span className="truncate">{pillar}</span></span>}
       {drop.conflict && <span className="rh-overdue">Slot taken</span>}
@@ -460,6 +504,7 @@ function Tray({ board }: { board: Board }) {
       <div className="rh-tray-list">
         {list.map((x) => (
           <article key={x.id} className={"rh-tray-card " + (board.dragging?.id === x.id ? "rh-dragging" : "")} {...dragProps(x, board)}>
+            <VisualThumb path={x.visual_path} />
             <button className="rh-clamp" onClick={() => board.open(x)} title="Open draft">{x.body}</button>
             <div className="rh-meta">
               <DraftStatusPill draft={x} />
@@ -515,9 +560,11 @@ function DayRow({ entry, board }: { entry: RhythmEntry; board: Board }) {
             {entry.past && <span className="rh-overdue">Slot passed, not posted</span>}
             {draftPillar(entry.draft) && <PillarTag name={draftPillar(entry.draft) as string} pillars={board.pillars} />}
           </div>
+          <VisualThumb path={entry.draft.visual_path} />
           <p className="rh-text">{entry.draft.body}</p>
           <div className="rh-actions">
             <button className="studio-mini-btn rh-primary" onClick={() => void board.guard(() => board.actions.compose(entry.draft))}><ExternalLink size={12} /> Copy &amp; Open X Composer</button>
+            {board.actions.direct && <button className="studio-mini-btn px-btn" onClick={() => board.actions.direct?.(entry.draft)}><Send size={12} /> Publish directly to X</button>}
             <button className="studio-mini-btn" onClick={() => void board.guard(() => board.actions.publish(entry.draft))}><CheckCircle2 size={12} /> Mark published</button>
             <button className="studio-mini-btn" onClick={() => board.open(entry.draft)}><PenLine size={12} /> Edit</button>
           </div>
@@ -571,7 +618,7 @@ function Queue({ board }: { board: Board }) {
             </button>
           ))}
         </div>
-        <span className="muted text-[12px] rh-push">Perch never posts for you. Post on X, then mark it published.</span>
+        <span className="muted text-[12px] rh-push">{actions.direct ? "Perch posts only when you press Publish directly to X and confirm." : "Perch never posts for you. Post on X, then mark it published."}</span>
       </header>
       {list.length === 0 ? (
         <Empty>No drafts in this view.</Empty>
@@ -590,13 +637,17 @@ function Queue({ board }: { board: Board }) {
                   {d.preflight_score !== null && d.preflight_score !== undefined && <span className="muted">Pre-flight {d.preflight_score}</span>}
                   {d.source_url && <span className="muted truncate" title={d.source_url}>{d.angle === "quote" ? "Quote of" : "First reply:"} {d.source_url}</span>}
                 </div>
-                <p className="rh-text">{d.body}</p>
+                <div className={isVisualFile(d.visual_path) ? "rh-with-visual" : ""}>
+                  <VisualThumb path={d.visual_path} />
+                  <p className="rh-text">{d.body}</p>
+                </div>
                 <div className="rh-actions">
                   {d.status === "published" ? (
                     <button className="studio-mini-btn" onClick={() => void guard(() => copy(d))}><Copy size={12} /> {copied === d.id ? "Copied" : "Copy"}</button>
                   ) : (
                     <>
                       <button className="studio-mini-btn rh-primary" onClick={() => void guard(() => actions.compose(d))}><ExternalLink size={12} /> Copy &amp; Open X Composer</button>
+                      {actions.direct && <button className="studio-mini-btn px-btn" onClick={() => actions.direct?.(d)}><Send size={12} /> Publish directly to X</button>}
                       <button className="studio-mini-btn" onClick={() => actions.nextClear(d)}><CalendarPlus size={12} /> {d.planned_at ? "Move to next clear slot" : "Add to next clear slot"}</button>
                       {d.status === "draft" && <button className="studio-mini-btn" onClick={() => void guard(() => actions.save(d, { status: "ready" }))}>Mark ready</button>}
                       <button className="studio-mini-btn" onClick={() => void guard(() => actions.publish(d))}><CheckCircle2 size={12} /> Mark published</button>

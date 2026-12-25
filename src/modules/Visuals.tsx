@@ -10,6 +10,7 @@ import {
   Expand,
   Heart,
   Image as ImageIcon,
+  ImagePlus,
   Layers,
   Maximize2,
   MessageCircle,
@@ -19,7 +20,6 @@ import {
   RectangleHorizontal,
   RectangleVertical,
   Repeat2,
-  Save,
   Sparkles,
   Square,
   Trash2,
@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { useRows } from "../lib/hooks";
 import { upsertRow } from "../lib/storage";
+import { attachVisual, isVisualFile, takeVisualTarget } from "../lib/draftVisual";
 import type { Draft, Profile } from "../lib/types";
 import {
   ASPECTS,
@@ -256,7 +257,7 @@ function takeVisualSeed(): VisualSeed | null {
   }
 }
 
-export function Visuals() {
+export function Visuals({ onOpenDraft }: { onOpenDraft: (id: number) => void }) {
   const profiles = useRows<Profile>("profiles");
   const drafts = useRows<Draft>("drafts");
   // A post sent from Measure fills the card.
@@ -275,12 +276,17 @@ export function Visuals() {
     setCanRestore(false);
   };
   const [tab, setTab] = useState<Tab>("content");
-  const [draftId, setDraftId] = useState<string>("");
+  // Studio opens this tab with the draft that needs a visual.
+  const [draftId, setDraftId] = useState<string>(takeVisualTarget);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [attaching, setAttaching] = useState(false);
+  const attachRef = useRef<HTMLDivElement>(null);
   const [promptText, setPromptText] = useState("");
   const [promptOpen, setPromptOpen] = useState(false);
   const [zoom, setZoom] = useState<number | "fit">("fit");
   const [fitScale, setFitScale] = useState(0.7);
-  const [toast, setToast] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+  const [toast, setToast] = useState<{ tone: "ok" | "bad"; text: string; draftId?: number } | null>(null);
+  const toastTimer = useRef(0);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -341,10 +347,24 @@ export function Visuals() {
 
   const scale = zoom === "fit" ? fitScale : zoom;
 
-  const showToast = useCallback((text: string, tone: "ok" | "bad" = "ok") => {
-    setToast({ tone, text });
-    window.setTimeout(() => setToast(null), 2600);
+  const showToast = useCallback((text: string, tone: "ok" | "bad" = "ok", draftId?: number) => {
+    setToast({ tone, text, draftId });
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), draftId ? 7000 : 2600);
   }, []);
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+
+  useEffect(() => {
+    if (!attachOpen) return;
+    const onDown = (e: MouseEvent) => !attachRef.current?.contains(e.target as Node) && setAttachOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setAttachOpen(false);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [attachOpen]);
 
   const exportCanvas = useCallback(() => {
     const c = document.createElement("canvas");
@@ -382,32 +402,33 @@ export function Visuals() {
     }
   }, [exportCanvas, showToast]);
 
-  const saveToDraft = useCallback(async () => {
+  /** Exports the card and attaches it to a draft. Without one, a new draft is made from the card's text. */
+  const attachTo = async (target: Draft | null) => {
+    setAttaching(true);
     try {
       const nowIso = new Date().toISOString();
-      const selected = drafts.rows.find((d) => String(d.id) === draftId);
-      const marker = `visual:${doc.template}:${doc.preset}:${doc.aspect}`;
-      if (selected) {
-        await upsertRow<Draft>("drafts", { id: selected.id, visual_path: marker, updated_at: nowIso });
-        showToast("Visual attached to the selected draft");
-      } else {
-        await upsertRow<Draft>("drafts", {
+      const draft =
+        target ??
+        (await upsertRow<Draft>("drafts", {
           profile_id: 1,
           body: draftBodyFor(doc),
           status: "draft",
           angle: "visual:" + doc.template,
-          visual_path: marker,
+          visual_path: null,
           ...(seed ? { pillar: seed.pillar, parent_post_id: String(seed.post_id) } : {}),
           created_at: nowIso,
           updated_at: nowIso,
-        });
-        showToast("Saved as a new draft in 04 Rhythm & Queue");
-      }
-      await drafts.reload();
+        }));
+      await attachVisual(draft, exportCanvas());
+      setDraftId(String(draft.id));
+      setAttachOpen(false);
+      showToast(target ? "Attached to your draft" : "New draft created with this visual", "ok", draft.id);
     } catch (e) {
       showToast(e instanceof Error ? e.message : String(e), "bad");
+    } finally {
+      setAttaching(false);
     }
-  }, [doc, draftId, drafts, seed, showToast]);
+  };
 
   // ⌘E export
   useEffect(() => {
@@ -450,6 +471,11 @@ export function Visuals() {
 
   const sortedDrafts = useMemo(() => [...drafts.rows].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || "")).slice(0, 40), [drafts.rows]);
 
+  const attachable = useMemo(() => {
+    const open = sortedDrafts.filter((d) => d.status !== "published");
+    return [...open.filter((d) => String(d.id) === draftId), ...open.filter((d) => String(d.id) !== draftId)];
+  }, [sortedDrafts, draftId]);
+
   const setContrast = (side: "left" | "right", patch: Partial<VisualDoc["contrast"]["left"]>) =>
     update((d) => ({ ...d, contrast: { ...d.contrast, [side]: { ...d.contrast[side], ...patch } } }));
 
@@ -482,12 +508,12 @@ export function Visuals() {
           </div>
           <button
             type="button"
-            className="seg flex items-center gap-2 !px-2.5 !py-[6px] text-[12.5px] font-medium"
+            className="seg flex items-center gap-2 whitespace-nowrap !px-2.5 !py-[6px] text-[12.5px] font-medium"
             style={{ color: doc.feedPreview ? "var(--text)" : "var(--muted)" }}
             onClick={() => update({ feedPreview: !doc.feedPreview })}
             aria-pressed={doc.feedPreview}
           >
-            <MessageCircle size={13} /> Preview in X Feed
+            <MessageCircle size={13} /> Feed preview
             <span className="switch pointer-events-none" aria-checked={doc.feedPreview} />
           </button>
         </div>
@@ -495,9 +521,27 @@ export function Visuals() {
           <button type="button" className="btn" onClick={() => void copyImage()}>
             {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy Image"}
           </button>
-          <button type="button" className="btn" onClick={() => void saveToDraft()} title={draftId ? "Attach this visual to the selected draft" : "Save this visual as a new draft"}>
-            <Save size={14} /> Save to Draft
-          </button>
+          <div className="vis-attach" ref={attachRef}>
+            <button type="button" className="btn" onClick={() => setAttachOpen((o) => !o)} aria-expanded={attachOpen} aria-haspopup="menu" title="Add this image to a draft in Studio and Rhythm">
+              <ImagePlus size={14} /> Attach to draft <ChevronDown size={12} />
+            </button>
+            {attachOpen && (
+              <div className="vis-attach-menu" role="menu">
+                <button type="button" role="menuitem" className="vis-attach-new" disabled={attaching} onClick={() => void attachTo(null)}>
+                  <Plus size={13} /> {seed ? "New draft from this winner" : "New draft with this visual"}
+                </button>
+                {attachable.length > 0 && <span className="label mb-0 px-2 pt-1">Drafts</span>}
+                <div className="vis-attach-list">
+                  {attachable.map((d) => (
+                    <button key={d.id} type="button" role="menuitem" disabled={attaching} className={String(d.id) === draftId ? "vis-attach-on" : ""} onClick={() => void attachTo(d)}>
+                      <span className="truncate">{d.body.replace(/\s+/g, " ").slice(0, 90)}</span>
+                      <small>{String(d.id) === draftId ? "Selected" : d.status === "ready" ? "Ready" : "Draft"}{isVisualFile(d.visual_path) ? " · replaces its visual" : ""}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
           <button type="button" className="btn btn-primary" onClick={() => void exportPng()}>
             <Download size={14} /> Export 2× PNG <span className="ml-0.5 rounded bg-white/15 px-1 text-[10.5px] font-medium">⌘E</span>
           </button>
@@ -982,6 +1026,7 @@ export function Visuals() {
           {toast && (
             <div className="absolute bottom-14 left-1/2 z-20 -translate-x-1/2 rounded-lg border px-3 py-1.5 text-[12.5px] shadow-lg" style={{ borderColor: toast.tone === "ok" ? "var(--accent-border)" : "var(--bad)", background: "var(--elevated)", color: toast.tone === "ok" ? "var(--text)" : "var(--bad)" }}>
               {toast.text}
+              {toast.draftId !== undefined && <button type="button" className="ml-2 font-semibold" style={{ color: "var(--accent)" }} onClick={() => onOpenDraft(toast.draftId as number)}>Open in Studio</button>}
             </div>
           )}
         </section>

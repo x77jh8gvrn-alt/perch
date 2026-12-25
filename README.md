@@ -8,6 +8,7 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 
 ### 00 Plan (home)
 - Goal dashboard: Day X of N, follower progress from current to target, required vs. actual daily net pace, the linear target for today, and Today's Plan checklist (originals vs. daily target, 4-hour spacing, reply cap, this week's milestone).
+- **Streak and weekly goal** beside `Day X of N`. Each of today's originals links to its Rhythm slot or its Studio draft.
 - **Plan builder** for any creator: handle, starting followers, target, days, backstory, and niche pillars. Create it manually or click **Generate 90-Day Plan with Grok (Live X Audit)**, which audits the handle through Grok Live X Search and drafts phases, weekly milestones, pillars, bios, pinned intros, and hooks.
 - Phased roadmap with checkable weekly milestones saved in SQLite.
 - Pillars and hook bank, filterable by pillar, with **Open in Studio**.
@@ -29,7 +30,10 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 ### 02 Studio
 - Voice Profile built from your own top posts.
 - **5 Hooks → Pick 1** workbench and **1 Idea = 5 Posts** splitter, manual or with your own AI key.
-- Pillar selector synced from your plan, **Insert Hook from Plan**, a **First-reply link companion** field (links stay out of the main post), and **Flatten Thread → Standalone Post**.
+- Pillar selector synced from your plan, **Insert Hook from Plan**, a **First-reply link companion** field (links stay out of the main post), and **Flatten Thread**, which turns a thread into one standalone post.
+- **Open from Idea Bank** in the Idea & Hook Lab loads an idea's title, notes, and pillar, puts its source link in the first-reply field, and links the draft to the idea.
+- **Templates**: Contrast, Story, List, and Contrarian take. Each opens with a matching hook from your plan's hook bank when there is one.
+- **Rewrite bar**: Shorten, Sharpen hook, More personal, and Match my voice, with your own AI key. Undo and redo bring back any earlier version.
 - Live **Maxim Pre-Flight Scorer**: character count, line-break rhythm, no hashtags, no links in the main post, 4-hour spacing, and opening-hook strength.
 
 ### 03 Visuals
@@ -37,11 +41,12 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 - Aspect-ratio toggle: 16:9 (2400×1350) or 4:5 mobile-optimized (1800×2250).
 - Live colors, title, items, and footer handle.
 - Real 2x PNG export through HTML Canvas.
+- **Attach to draft** saves the PNG and shows it as a thumbnail in Studio and Rhythm, where you can replace or remove it. **Turn into Visual** in Measure fills a card from one of your posts.
 
 ### 04 Rhythm & Queue
-- **Week calendar** with recurring posting slots. Drag a draft onto a slot. A time less than 4 hours from another post shows a warning first, with the next clear slot one click away.
+- **Week calendar** with recurring posting slots. Drag a draft onto a slot. A time less than 4 hours from another post shows a warning first, with the next clear slot one click away. Bands above the days show the plan's milestone for that week.
 - **Day view**: today's slots, planned drafts, and published posts on one timeline, with the live audition countdown.
-- **Queue**: every draft with Copy & Open X Composer, Add to next clear slot, and Mark published. Perch never posts for you.
+- **Queue**: every draft with Copy & Open X Composer, Add to next clear slot, and Mark published. Perch never posts for you unless you turn on direct publishing in Settings and confirm each post.
 - **Status strip**: 4-hour spacing guard, 2-hour audition countdown, daily reply cap (from your plan, default 80), and your streak.
 - **Posting streak and weekly goal**: days in a row that reached the plan's daily original target. Pause it for 1 to 4 weeks without losing it.
 - **Slot reminders**: while Perch is open, one native notification per planned slot, plus a prompt with Copy and Open X Composer on any tab.
@@ -92,12 +97,20 @@ cd src-tauri && cargo build --release --bin perch-cli
 Add `--json` for machine-readable output. The default database is `~/Library/Application Support/com.perch.app/perch.db`; override it with `--db <path>` or `PERCH_DB_PATH`. **Settings → Agent Bridge & Live Sync** shows the live sync status and the database path.
 
 ### Command palette
-- Press **⌘K** to jump to any tab, capture an idea, open the Idea Bank, create a draft, run Live Grok Scout, import a plan, or export a plan or full backup.
+- Press **⌘K** to jump to any tab, capture an idea, open the Idea Bank, create a draft, open the Rhythm Calendar, draft queue, Engage Radar, or Measure Takeaways, run Live Grok Scout, import a plan, or export a plan or full backup.
+- **⌘1** to **⌘6** switch tabs, **⌘S** saves the draft in Studio, **⌥⇧P** captures an idea, and **⌘,** opens Settings.
 
 ### Settings
 - Bring your own key: xAI / Grok, OpenAI, Anthropic, or local Ollama.
 - API keys are stored in the macOS Keychain, never in SQLite or browser storage.
 - Full JSON backup export (never includes keys).
+
+### Direct X Publishing (optional, off by default)
+- Turn it on in **Settings → Direct X Publishing (Optional)** and add credentials from your own X developer app: OAuth 1.0a keys or an OAuth 2.0 user token. X may charge your developer account for each post.
+- Credentials are stored only in the macOS Keychain, never in SQLite, backups, or browser storage.
+- **Publish directly to X** then appears in Studio and Rhythm. It shows exactly what will be sent and posts only after you confirm. Nothing is posted on a schedule.
+- The first-reply link goes out as a reply, and quote drafts go out as quotes. Perch marks the draft published and saves the X post ID.
+- Images are not uploaded. For a post with an image, use **Copy & Open X Composer** and add the PNG there.
 
 ## Run on macOS
 
@@ -155,7 +168,7 @@ cd src-tauri && cargo test
 
 ## Data location
 
-On macOS the SQLite database lives at `~/Library/Application Support/com.perch.app/perch.db`.
+On macOS the SQLite database lives at `~/Library/Application Support/com.perch.app/perch.db`. Images attached to drafts are in the `visuals` folder beside it.
 
 Tables: `profiles`, `voice_samples`, `scout_items`, `drafts`, `published_posts`, `daily_metrics`, `batch_reviews`, `growth_plans`, `plan_milestones`, `ideas`, `posting_slots`, `reply_radar`, `app_settings`. Migrations only add tables and columns, so databases from older versions keep their data.
 
@@ -176,12 +189,15 @@ src-tauri/           Rust core
   src/plans.rs       Growth plan import/export bundles
   src/ideas.rs       Idea Bank storage
   src/rhythm.rs      Posting slots, reply radar, and streak pauses
+  src/visuals.rs     Images attached to drafts
+  src/xpost.rs       Optional direct publishing to X (OAuth signing, off by default)
 ```
 
 ## Roadmap
 
-- **v0.3:** Optional X API OAuth2 PKCE sign-in for exact metrics, and signed builds.
-- **v1.0:** Signed and notarized Universal DMG and a Homebrew Cask.
+- Image upload for direct publishing.
+- Homebrew Cask.
+- Channels beyond X.
 
 ## License
 

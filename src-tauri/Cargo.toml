@@ -1,6 +1,6 @@
 [package]
 name = "perch"
-version = "0.6.0"
+version = "1.0.0"
 description = "Local-first, open-source native macOS X Creator Command Center"
 authors = ["Perch contributors"]
 license = "MIT"
@@ -27,6 +27,9 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 quick-xml = "0.37"
+base64 = "0.22"
+hmac = "0.12"
+sha1 = "0.10"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 

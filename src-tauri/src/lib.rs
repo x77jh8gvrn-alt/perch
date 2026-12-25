@@ -8,6 +8,8 @@ pub mod cli;
 pub mod reviews;
 pub mod rhythm;
 mod secrets;
+pub mod visuals;
+pub mod xpost;
 
 use db::Db;
 use serde_json::{Map, Value};
@@ -271,6 +273,77 @@ fn set_streak_pauses(state: State<'_, Db>, pauses: Value) -> Result<Value, Strin
     rhythm::set_streak_pauses(&*lock(&state)?, &pauses)
 }
 
+// ---- Visuals attached to drafts ----
+
+fn app_data(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path().app_data_dir().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn save_draft_visual(app: tauri::AppHandle, draft_id: i64, png_base64: String) -> Result<String, String> {
+    visuals::save(&app_data(&app)?, draft_id, &png_base64, chrono::Utc::now().timestamp_millis())
+}
+
+#[tauri::command]
+async fn read_draft_visual(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    visuals::read(&app_data(&app)?, &path)
+}
+
+#[tauri::command]
+fn remove_unused_visual(app: tauri::AppHandle, state: State<'_, Db>, path: String) -> Result<bool, String> {
+    visuals::remove_unused(&*lock(&state)?, &app_data(&app)?, &path)
+}
+
+// ---- Optional direct publishing to X ----
+
+#[derive(serde::Serialize)]
+struct XPublishStatus {
+    enabled: bool,
+    /// "oauth1", "bearer", or null while credentials are incomplete.
+    auth: Option<&'static str>,
+    /// Names of the saved credentials. The values never leave the Rust core.
+    saved: Vec<&'static str>,
+}
+
+fn publish_status(enabled: bool) -> Result<XPublishStatus, String> {
+    // While the switch is off the Keychain is not read at all.
+    if !enabled {
+        return Ok(XPublishStatus { enabled, auth: None, saved: vec![] });
+    }
+    let mut saved = Vec::new();
+    for name in secrets::X_SECRETS {
+        if secrets::exists(name)? {
+            saved.push(*name);
+        }
+    }
+    let auth = xpost::pick_auth(|n| Ok(saved.contains(&n).then(|| "saved".to_string())))?;
+    let auth = auth.map(|a| if matches!(a, xpost::Auth::OAuth1(_)) { "oauth1" } else { "bearer" });
+    Ok(XPublishStatus { enabled, auth, saved })
+}
+
+#[tauri::command]
+fn x_publish_status(state: State<'_, Db>) -> Result<XPublishStatus, String> {
+    let on = xpost::enabled(&*lock(&state)?)?;
+    publish_status(on)
+}
+
+#[tauri::command]
+fn x_publish_set_enabled(state: State<'_, Db>, enabled: bool) -> Result<XPublishStatus, String> {
+    xpost::set_enabled(&*lock(&state)?, enabled)?;
+    publish_status(enabled)
+}
+
+/// Posts once to X. Refuses unless the user switched direct publishing on in Settings.
+#[tauri::command]
+async fn publish_to_x(state: State<'_, Db>, input: xpost::PostInput) -> Result<xpost::Posted, String> {
+    let on = xpost::enabled(&*lock(&state)?)?;
+    if !on {
+        return Err("Direct X publishing is off. Nothing was posted.".into());
+    }
+    let auth = xpost::pick_auth(secrets::get)?.ok_or("Add your X API credentials in Settings first. Nothing was posted.")?;
+    xpost::send(&auth, &input).await
+}
+
 // ---- Quick capture global shortcut ----
 
 pub const QUICK_CAPTURE_EVENT: &str = "perch://open-quick-capture";
@@ -411,6 +484,12 @@ pub fn run() {
             delete_reply_radar,
             get_streak_pauses,
             set_streak_pauses,
+            save_draft_visual,
+            read_draft_visual,
+            remove_unused_visual,
+            x_publish_status,
+            x_publish_set_enabled,
+            publish_to_x,
             quick_capture_shortcut_active
         ])
         .run(tauri::generate_context!())

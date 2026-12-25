@@ -6,7 +6,7 @@ import { Scout, type ScoutTab } from "./modules/Scout";
 import { NEW_IDEA_KEY } from "./modules/IdeaBank";
 import { Studio } from "./modules/Studio";
 import { Visuals } from "./modules/Visuals";
-import { Rhythm, type RhythmTab } from "./modules/Rhythm";
+import { Rhythm, type RhythmFocus, type RhythmTab } from "./modules/Rhythm";
 import { Measure } from "./modules/Measure";
 import { Settings } from "./modules/Settings";
 import { downloadText, exportBackup, isTauri, listenNative } from "./lib/storage";
@@ -46,6 +46,7 @@ export default function App() {
   const [scoutTab, setScoutTab] = useState<ScoutTab>("radar");
   const [rhythmTab, setRhythmTab] = useState<RhythmTab>("calendar");
   const [slotSeed, setSlotSeed] = useState<SlotSeed | null>(null);
+  const [rhythmFocus, setRhythmFocus] = useState<RhythmFocus | null>(null);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captured, setCaptured] = useState<string | null>(null);
   const plans = useRows<GrowthPlan>("growth_plans");
@@ -91,6 +92,24 @@ export default function App() {
   const openStudio = (seed: StudioSeed) => {
     setStudioSeed(seed);
     setView("studio");
+  };
+
+  const openRhythm = (focus: RhythmFocus) => {
+    setRhythmTab(focus.tab);
+    setRhythmFocus(focus);
+    setView("rhythm");
+  };
+
+  const openTakeaways = () => {
+    setView("measure");
+    // Measure draws the section once its posts are loaded.
+    let tries = 0;
+    const find = () => {
+      const el = document.querySelector('[aria-label="Takeaways"]');
+      if (el) el.scrollIntoView({ block: "start", behavior: "smooth" });
+      else if (tries++ < 20) setTimeout(find, 50);
+    };
+    setTimeout(find, 50);
   };
 
   const writeForSlot = (planned_at: string) => {
@@ -171,15 +190,11 @@ export default function App() {
         void runScout();
       },
     },
-    {
-      id: "engage-radar",
-      label: "Open Engage Radar",
-      hint: "04 Rhythm & Queue",
-      run: () => {
-        setRhythmTab("engage");
-        setView("rhythm");
-      },
-    },
+    { id: "rhythm-calendar", label: "Open Rhythm Calendar", hint: "04 Rhythm & Queue", run: () => openRhythm({ tab: "calendar" }) },
+    { id: "rhythm-day", label: "Open today's timeline", hint: "04 Rhythm & Queue", run: () => openRhythm({ tab: "day" }) },
+    { id: "rhythm-queue", label: "Open draft queue", hint: "04 Rhythm & Queue", run: () => openRhythm({ tab: "queue" }) },
+    { id: "engage-radar", label: "Open Engage Radar", hint: "04 Rhythm & Queue", run: () => openRhythm({ tab: "engage" }) },
+    { id: "measure-takeaways", label: "Open Measure Takeaways", hint: "05 Measure", run: openTakeaways },
     {
       id: "import-plan",
       label: "Import plan JSON",
@@ -300,12 +315,12 @@ export default function App() {
           </header>
         )}
         <div className={ownHeader ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "flex-1 overflow-y-auto p-6"}>
-          {view === "plan" && <Plan onOpenStudio={() => setView("studio")} />}
+          {view === "plan" && <Plan onOpenStudio={() => setView("studio")} onOpenDraft={(id) => openDraft(id)} onOpenRhythm={openRhythm} />}
           {view === "scout" && <Scout tab={scoutTab} onTab={setScoutTab} onQuickCapture={openCapture} onOpenDraft={openDraft} />}
-          {view === "studio" && <Studio />}
-          {view === "visuals" && <Visuals />}
+          {view === "studio" && <Studio onOpenVisuals={() => setView("visuals")} />}
+          {view === "visuals" && <Visuals onOpenDraft={(id) => openDraft(id)} />}
           {view === "rhythm" && (
-            <Rhythm tab={rhythmTab} onTab={setRhythmTab} onEditDraft={(id) => openDraft(id)} onWriteFor={writeForSlot} slotSeed={slotSeed} onSlotSeedUsed={() => setSlotSeed(null)} />
+            <Rhythm focus={rhythmFocus} onFocusUsed={() => setRhythmFocus(null)} tab={rhythmTab} onTab={setRhythmTab} onEditDraft={(id) => openDraft(id)} onWriteFor={writeForSlot} slotSeed={slotSeed} onSlotSeedUsed={() => setSlotSeed(null)} />
           )}
           {view === "measure" && (
             <Measure

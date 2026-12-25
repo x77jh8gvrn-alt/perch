@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { IDEAS_CHANGED_EVENT, RHYTHM_CHANGED_EVENT, ROWS_CHANGED_EVENT, deleteRow, getStreakPauses, listIdeas, listPostingSlots, listReplyRadar, listRows, upsertRow } from "./storage";
+import { IDEAS_CHANGED_EVENT, RHYTHM_CHANGED_EVENT, ROWS_CHANGED_EVENT, X_PUBLISH_CHANGED_EVENT, deleteRow, getStreakPauses, listIdeas, listPostingSlots, listReplyRadar, listRows, upsertRow, xPublishStatus, type XPublishStatus } from "./storage";
 import type { Idea, TableName } from "./types";
 import { subscribeDbChanges } from "./dbReload";
 
@@ -119,6 +119,28 @@ function useRhythmList<T>(load: () => Promise<T[]>) {
 export const usePostingSlots = () => useRhythmList(listPostingSlots);
 export const useReplyRadar = () => useRhythmList(listReplyRadar);
 export const useStreakPauses = () => useRhythmList(getStreakPauses);
+
+const X_PUBLISH_OFF: XPublishStatus = { enabled: false, auth: null, saved: [] };
+
+/** Direct publishing to X. `ready` only when it is switched on and credentials are saved. */
+export function useXPublish() {
+  const [status, setStatus] = useState<XPublishStatus>(X_PUBLISH_OFF);
+  useEffect(() => {
+    let live = true;
+    const reload = () => {
+      xPublishStatus()
+        .catch(() => X_PUBLISH_OFF)
+        .then((s) => live && setStatus(s));
+    };
+    reload();
+    window.addEventListener(X_PUBLISH_CHANGED_EVENT, reload);
+    return () => {
+      live = false;
+      window.removeEventListener(X_PUBLISH_CHANGED_EVENT, reload);
+    };
+  }, []);
+  return { ...status, ready: status.enabled && status.auth !== null };
+}
 
 export function useNow(intervalMs = 1000) {
   const [now, setNow] = useState(() => Date.now());

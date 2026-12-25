@@ -182,9 +182,9 @@ log "Signing updater archive with Tauri key"
 TAURI_BIN=""
 if command -v tauri >/dev/null 2>&1; then TAURI_BIN="tauri"; fi
 if [[ -n "$TAURI_BIN" ]]; then
-  "$TAURI_BIN" signer sign -f "$UPDATER_KEY" -p "$UPDATER_PASSWORD" "$WORK/$TAR" >/dev/null
+  env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD "$TAURI_BIN" signer sign -f "$UPDATER_KEY" -p "$UPDATER_PASSWORD" "$WORK/$TAR" >/dev/null
 else
-  npx --yes @tauri-apps/cli@^2 signer sign -f "$UPDATER_KEY" -p "$UPDATER_PASSWORD" "$WORK/$TAR" >/dev/null
+  env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD npx --yes @tauri-apps/cli@^2 signer sign -f "$UPDATER_KEY" -p "$UPDATER_PASSWORD" "$WORK/$TAR" >/dev/null
 fi
 [[ -s "$WORK/$TAR.sig" ]] || die "Updater signature was not produced"
 

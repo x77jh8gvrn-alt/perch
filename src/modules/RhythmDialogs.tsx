@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CalendarPlus, CheckCircle2, ExternalLink, PenLine, Plus, Save, Trash2, TriangleAlert, X } from "lucide-react";
+import { CalendarPlus, CheckCircle2, ExternalLink, PenLine, Plus, Save, Send, Trash2, TriangleAlert, X } from "lucide-react";
 import { Notice, errorMessage } from "../components/ui";
 import { PillarTag } from "../components/PillarChips";
+import { VisualThumb } from "../components/VisualThumb";
 import { activeChannel } from "../lib/channels/xAdapter";
 import { deletePostingSlot, upsertPostingSlot } from "../lib/storage";
 import { WEEKDAYS, clock, gapLabel, presetSlots, type SlotOccurrence, type SpacingConflict } from "../lib/rhythmView";
@@ -115,6 +116,8 @@ export interface DraftActions {
   nextClear: (d: Draft) => void;
   unschedule: (d: Draft) => Promise<unknown>;
   compose: (d: Draft) => Promise<unknown>;
+  /** Opens the confirmation for direct publishing. Missing unless it is switched on and set up. */
+  direct?: (d: Draft) => void;
   publish: (d: Draft) => Promise<unknown>;
   remove: (d: Draft) => Promise<unknown>;
   edit: (d: Draft) => void;
@@ -156,6 +159,7 @@ export function DraftDialog({ draft, times, actions, onClose }: { draft: Draft; 
 
   return (
     <Dialog title={<>Draft <DraftStatusPill draft={draft} /></>} onClose={onClose} wide>
+      <VisualThumb path={draft.visual_path} className="vis-thumb-lg" />
       <textarea className="input rh-draft-text" value={body} onChange={(e) => setBody(e.target.value)} aria-label="Draft text" autoFocus />
       <div className="rh-draft-row">
         <label className="rh-when">Planned <input type="datetime-local" className="input" value={when} onChange={(e) => setWhen(e.target.value)} /></label>
@@ -167,6 +171,7 @@ export function DraftDialog({ draft, times, actions, onClose }: { draft: Draft; 
         <button className="btn" disabled={busy} onClick={() => void exit(saveTime)}><Save size={14} /> Save draft</button>
         <button className="btn" disabled={busy} onClick={() => void exit(actions.nextClear)}><CalendarPlus size={14} /> Add to next clear slot</button>
         <button className="btn btn-primary" disabled={busy} onClick={() => void exit(actions.compose)}><ExternalLink size={14} /> Copy &amp; Open X Composer</button>
+        {actions.direct && <button className="btn px-btn" disabled={busy} onClick={() => void exit((d) => actions.direct?.(d))}><Send size={14} /> Publish directly to X</button>}
         <button className="btn" disabled={busy} onClick={() => void exit(actions.publish)}><CheckCircle2 size={14} /> Mark published</button>
       </div>
       <div className="rh-dialog-sub">

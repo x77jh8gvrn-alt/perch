@@ -277,19 +277,88 @@ export async function databasePath(): Promise<string> {
   return "Browser preview: localStorage";
 }
 
-export async function secretSet(provider: Provider, value: string): Promise<void> {
+/** The user's own X API credentials, kept in the Keychain next to the AI keys. */
+export type XSecret = "x_api_key" | "x_api_secret" | "x_access_token" | "x_access_secret" | "x_bearer";
+export type SecretName = Provider | XSecret;
+
+export async function secretSet(provider: SecretName, value: string): Promise<void> {
   if (isTauri()) return invoke<void>("secret_set", { provider, value });
   memorySecrets.set(provider, value);
 }
 
-export async function secretExists(provider: Provider): Promise<boolean> {
+export async function secretExists(provider: SecretName): Promise<boolean> {
   if (isTauri()) return invoke<boolean>("secret_exists", { provider });
   return memorySecrets.has(provider);
 }
 
-export async function secretDelete(provider: Provider): Promise<void> {
+export async function secretDelete(provider: SecretName): Promise<void> {
   if (isTauri()) return invoke<void>("secret_delete", { provider });
   memorySecrets.delete(provider);
+}
+
+// ---------- Optional direct publishing to X ----------
+
+export interface XPublishStatus {
+  enabled: boolean;
+  /** Null while credentials are missing or incomplete. */
+  auth: "oauth1" | "bearer" | null;
+  saved: XSecret[];
+}
+
+export const X_SECRETS: XSecret[] = ["x_api_key", "x_api_secret", "x_access_token", "x_access_secret", "x_bearer"];
+/** Fired in this window after the switch or a credential changes. */
+export const X_PUBLISH_CHANGED_EVENT = "perch:x-publish-changed";
+const X_PUBLISH_KEY = LS_PREFIX + "xDirectPublishing";
+
+/** Off unless switched on. The Mac app keeps the switch in SQLite, and the Rust core checks it again before every post. */
+export async function xPublishStatus(): Promise<XPublishStatus> {
+  if (isTauri()) return invoke<XPublishStatus>("x_publish_status");
+  if (localStorage.getItem(X_PUBLISH_KEY) !== "1") return { enabled: false, auth: null, saved: [] };
+  const saved = X_SECRETS.filter((n) => memorySecrets.has(n));
+  const auth = X_SECRETS.slice(0, 4).every((n) => saved.includes(n)) ? "oauth1" : saved.includes("x_bearer") ? "bearer" : null;
+  return { enabled: true, auth, saved };
+}
+
+export async function setXPublishEnabled(enabled: boolean): Promise<void> {
+  if (isTauri()) await invoke("x_publish_set_enabled", { enabled });
+  else localStorage.setItem(X_PUBLISH_KEY, enabled ? "1" : "0");
+  window.dispatchEvent(new Event(X_PUBLISH_CHANGED_EVENT));
+}
+
+export interface XPostInput {
+  text: string;
+  reply_to_tweet_id: string | null;
+  quote_tweet_id: string | null;
+}
+
+export async function publishToX(input: XPostInput): Promise<{ id: string }> {
+  if (isTauri()) return invoke<{ id: string }>("publish_to_x", { input });
+  throw new Error("Direct publishing runs only in the Mac app, where your credentials stay in the Keychain. Nothing was posted.");
+}
+
+// ---------- Visuals attached to drafts ----------
+
+/** Width of the image kept in localStorage by the browser preview, where space is limited. */
+const PREVIEW_WIDTH = 900;
+
+/** Saves the canvas as visuals/<draft id>-<time>.png and returns the path. The browser preview returns a data URL. */
+export async function saveDraftVisual(draftId: number, canvas: HTMLCanvasElement): Promise<string> {
+  if (isTauri()) return invoke<string>("save_draft_visual", { draftId, pngBase64: canvas.toDataURL("image/png") });
+  if (canvas.width <= PREVIEW_WIDTH) return canvas.toDataURL("image/png");
+  const small = document.createElement("canvas");
+  small.width = PREVIEW_WIDTH;
+  small.height = Math.round((canvas.height * PREVIEW_WIDTH) / canvas.width);
+  small.getContext("2d")?.drawImage(canvas, 0, 0, small.width, small.height);
+  return small.toDataURL("image/png");
+}
+
+export async function readDraftVisual(path: string): Promise<string> {
+  if (isTauri()) return invoke<string>("read_draft_visual", { path });
+  throw new Error("the image file is only available in the Mac app");
+}
+
+export async function removeUnusedVisual(path: string): Promise<void> {
+  if (isTauri()) await invoke("remove_unused_visual", { path });
 }
 
 export async function fetchFeed(url: string): Promise<FeedItem[]> {

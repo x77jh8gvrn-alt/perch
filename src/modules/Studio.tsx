@@ -5,24 +5,36 @@ import {
   ChevronUp,
   Copy,
   CornerDownLeft,
+  ExternalLink,
   Eye,
+  ImagePlus,
+  LayoutTemplate,
   Lightbulb,
   Link2,
   PenLine,
   Pin,
   Plus,
+  Redo2,
   Repeat2,
   Save,
+  Send,
   Sparkles,
   Star,
   Trash2,
+  Undo2,
   UnfoldVertical,
   Wand2,
   Clock,
 } from "lucide-react";
 import { Card, Empty, Notice, errorMessage } from "../components/ui";
-import { useLocalSetting, useNow, useRows } from "../lib/hooks";
-import { aiGenerate } from "../lib/storage";
+import { VisualThumb } from "../components/VisualThumb";
+import { useIdeas, useLocalSetting, useNow, useRows, useXPublish } from "../lib/hooks";
+import { aiGenerate, listRows } from "../lib/storage";
+import { detachVisual, isVisualFile, setVisualTarget } from "../lib/draftVisual";
+import { copyAndOpenComposer, publishDraft } from "../lib/publish";
+import { EMPTY_HISTORY, REWRITES, applyRewrite, recordChange, redoChange, rewritePrompt, undoChange, type RewriteId, type TextHistory } from "../lib/rewrite";
+import { placeholders, scaffolds, type Scaffold } from "../lib/templates";
+import { PublishDialog } from "./PublishDialog";
 import { scoreDraft } from "../lib/scorer";
 import { collidesWithSpacing } from "../lib/spacing";
 import {
@@ -44,7 +56,7 @@ import { takeStudioSeed, type StudioSeed } from "../lib/studioSeed";
 import { splitFor } from "../lib/repurpose";
 import { POST_FORMATS, draftFormat, findParent, formatLabel } from "../lib/postMeta";
 import { activeChannel } from "../lib/channels/xAdapter";
-import { syncIdeaForDraft } from "../lib/ideas";
+import { linkedDraft, openIdeas, sourceLabel, syncIdeaForDraft, turnIdeaIntoDraft } from "../lib/ideas";
 import {
   charCount,
   checkViews,
@@ -64,12 +76,12 @@ import {
   toLocalInput,
   type DraftFilter,
 } from "../lib/studioView";
-import type { Draft, DraftStatus, GrowthPlan, PostFormat, Profile, Provider, PublishedPost, VoiceSample } from "../lib/types";
+import type { Draft, DraftStatus, GrowthPlan, Idea, PostFormat, Profile, Provider, PublishedPost, VoiceSample } from "../lib/types";
 
 const charLimit = activeChannel.limits.standard;
 const EMPTY_HOOKS = ["", "", "", "", ""];
 
-export function Studio() {
+export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
   const drafts = useRows<Draft>("drafts");
   const posts = useRows<PublishedPost>("published_posts");
   const samples = useRows<VoiceSample>("voice_samples");
@@ -79,8 +91,16 @@ export function Studio() {
   const plan = activePlan(plans.rows);
   const pillars = planPillars(plan);
   const planHookList = planHooks(plan);
-  const [hookPickerOpen, setHookPickerOpen] = useState(false);
-  
+  const [picker, setPicker] = useState<"hooks" | "templates" | null>(null);
+  const [ideasOpen, setIdeasOpen] = useState(false);
+  const { ideas } = useIdeas();
+  const bank = useMemo(() => openIdeas(ideas), [ideas]);
+  const direct = useXPublish();
+  const [publishing, setPublishing] = useState<Draft | null>(null);
+  const [history, setHistory] = useState<TextHistory>(EMPTY_HISTORY);
+  const [rewriting, setRewriting] = useState<RewriteId | null>(null);
+  /** Changes whenever another draft is opened, so a late AI answer never lands in the wrong one. */
+  const docKey = useRef(0);
   const [replyCopied, setReplyCopied] = useState(false);
   const [labOpen, setLabOpen] = useState(true);
   const [mode, setMode] = useState<"editor" | "preview">("editor");
@@ -97,6 +117,7 @@ export function Studio() {
   const [parentId, setParentId] = useState<string | null>(seed?.parent_post_id ?? null);
   const [format, setFormat] = useState<PostFormat | "">("");
   const [pillar, setPillar] = useState<string>(seed?.pillar ?? "");
+  const templates = useMemo(() => scaffolds(planHooks(plan), pillar), [plan, pillar]);
   const [idea, setIdea] = useState(seed?.idea ?? seed?.context ?? "");
   const [body, setBody] = useState(seed?.body ?? "");
   // source_url is the post being quoted on quote drafts, and the first-reply link on every other draft.
@@ -155,6 +176,9 @@ export function Studio() {
   }, [seed]);
 
   function loadDraft(d: Draft) {
+    docKey.current++;
+    setHistory(EMPTY_HISTORY);
+    setPicker(null);
     setEditingId(d.id);
     setStatus(d.status);
     setBody(d.body);
@@ -180,6 +204,83 @@ export function Studio() {
     const res = await aiGenerate({ provider, model: model || null, system: voice, prompt, base_url: provider === "ollama" ? ollamaUrl : null });
     return res.text;
   };
+
+  const rewrite = async (id: RewriteId) => {
+    if (!body.trim()) return setMessage({ tone: "warn", text: "Write something first." });
+    if (id === "voice" && samples.rows.length === 0) {
+      setToolsOpen(true);
+      return setMessage({ tone: "warn", text: "Add a few of your own posts to the Voice Profile below first." });
+    }
+    const key = docKey.current;
+    const before = body;
+    setBusy("rewrite");
+    setRewriting(id);
+    setMessage(null);
+    try {
+      const next = applyRewrite(id, before, await runAi(rewritePrompt(id, before, { backstory: plan?.backstory })));
+      if (docKey.current !== key) return;
+      if (next === before) return setMessage({ tone: "warn", text: "The AI returned the same text." });
+      setHistory((h) => recordChange(h, before, REWRITES.find((r) => r.id === id)?.label ?? "Rewrite"));
+      setBody(next);
+    } catch (e) {
+      if (docKey.current === key) setMessage({ tone: "bad", text: errorMessage(e) });
+    } finally {
+      setBusy(null);
+      setRewriting(null);
+    }
+  };
+
+  const stepHistory = (step: typeof undoChange) => {
+    const r = step(history, body);
+    if (!r) return;
+    setHistory(r.history);
+    setBody(r.text);
+  };
+
+  const applyTemplate = (s: Scaffold) => {
+    if (body.trim()) setHistory((h) => recordChange(h, body, s.template.label + " template"));
+    setBody(s.body);
+    if (!pillar && s.hook?.pillar) setPillar(s.hook.pillar);
+    setMode("editor");
+    setPicker(null);
+  };
+
+  /** Opens an idea as its linked draft and creates that draft the first time. Unsaved work is saved first. */
+  const openIdea = async (i: Idea) => {
+    setMessage(null);
+    try {
+      const open = editingId ? drafts.rows.find((d) => d.id === editingId) : null;
+      if (body.trim() && status !== "published" && body !== open?.body) await saveDraft(status);
+      const linked = linkedDraft(i, drafts.rows);
+      const id = linked && linked.status !== "published" ? linked.id : await turnIdeaIntoDraft(i);
+      const d = (await listRows<Draft>("drafts")).find((x) => x.id === id);
+      if (!d) throw new Error("The draft for this idea could not be opened.");
+      await drafts.reload();
+      loadDraft(d);
+      setIdea([i.title, i.notes].map((t) => t.trim()).filter(Boolean).join("\n\n"));
+      setIdeasOpen(false);
+      setMessage({ tone: "ok", text: linked ? "Opened the draft linked to this idea." : "Draft created and linked to this idea." });
+    } catch (e) {
+      setMessage({ tone: "bad", text: errorMessage(e) });
+    }
+  };
+
+  /** Saves first, so what is published or attached is what you see here. */
+  const withSaved = async (work: (d: Draft) => unknown) => {
+    try {
+      const d = await saveDraft(status);
+      if (d) await work(d);
+    } catch (e) {
+      setMessage({ tone: "bad", text: errorMessage(e) });
+    }
+  };
+
+  const markPublished = () =>
+    withSaved(async (d) => {
+      await publishDraft(d.id);
+      setStatus("published");
+      setMessage({ tone: "ok", text: "Marked as published. The 2-hour audition window has started." });
+    });
 
   const makeHooks = async (useAi: boolean) => {
     const src = idea.trim() || body.trim();
@@ -255,8 +356,13 @@ export function Studio() {
     setMessage({ tone: "ok", text: `Flattened ${res.parts} thread parts into one standalone post.` });
   };
 
-  const saveDraft = async (next: "draft" | "ready") => {
-    if (!body.trim()) return setMessage({ tone: "warn", text: "The draft is empty." });
+  const saveDraft = async (wanted: DraftStatus): Promise<Draft | null> => {
+    if (!body.trim()) {
+      setMessage({ tone: "warn", text: "The draft is empty." });
+      return null;
+    }
+    // A published draft stays published, so editing it can never queue the same post again.
+    const next = status === "published" ? "published" : wanted;
     const nowIso = new Date().toISOString();
     const saved = await drafts.save({
       ...(editingId ? { id: editingId } : { created_at: nowIso }),
@@ -277,7 +383,8 @@ export function Studio() {
     setEditingId(saved.id);
     setStatus(next);
     await syncIdeaForDraft(saved.id, next);
-    setMessage({ tone: "ok", text: next === "ready" ? "Saved as ready in the queue." : "Draft saved." });
+    setMessage({ tone: "ok", text: next === "ready" ? "Saved as ready in the queue." : next === "published" ? "Saved. This draft is already published." : "Draft saved." });
+    return saved;
   };
 
   const saveSplit = async () => {
@@ -292,6 +399,8 @@ export function Studio() {
   };
 
   const newDraft = () => {
+    docKey.current++;
+    setHistory(EMPTY_HISTORY);
     setEditingId(null);
     setStatus("draft");
     setBody("");
@@ -337,7 +446,14 @@ export function Studio() {
   const activePillarTone = pillar ? pillarTone(pillar, pillars) : "slate";
   const ringScore = body.trim() ? result.score : 0;
   const parent = findParent(parentId, posts.rows);
-  const visualPath = drafts.rows.find((d) => d.id === editingId)?.visual_path ?? null;
+  const editing = drafts.rows.find((d) => d.id === editingId) ?? null;
+  const visualPath = editing?.visual_path ?? null;
+  const hasVisual = isVisualFile(visualPath);
+  const pickVisual = () =>
+    withSaved((d) => {
+      setVisualTarget(d.id);
+      onOpenVisuals();
+    });
   const autoFormat = draftFormat({ body, angle, visual_path: visualPath, format: "" });
 
   return (
@@ -389,6 +505,7 @@ export function Studio() {
           </button>
           <button
             className={"btn btn-primary studio-ready-btn " + (status === "ready" ? "studio-ready-on" : "")}
+            disabled={status === "published"}
             onClick={() => void saveDraft(status === "ready" ? "draft" : "ready")}
             title={status === "ready" ? "Ready. Click to move back to draft." : "Mark this draft ready"}
           >
@@ -413,6 +530,13 @@ export function Studio() {
                   <h2>Idea &amp; Hook Lab</h2>
                 </div>
                 <div className="studio-card-actions">
+                  <button
+                    className={"studio-ghost-btn " + (ideasOpen ? "studio-ghost-on" : "")}
+                    aria-expanded={ideasOpen}
+                    onClick={() => { setIdeasOpen((o) => !o || !labOpen); setLabOpen(true); }}
+                  >
+                    <Lightbulb size={13} /> Open from Idea Bank <span className="sc-chip-count">{bank.length}</span>
+                  </button>
                   <button className="studio-ghost-btn" disabled={busy !== null} onClick={() => void makeHooks(false)}>
                     <Wand2 size={13} /> Suggest manually
                   </button>
@@ -426,6 +550,21 @@ export function Studio() {
               </header>
               {labOpen && (
                 <div className="studio-lab-body">
+                  {ideasOpen && (
+                    <div className="studio-hook-picker studio-idea-picker" aria-label="Open ideas">
+                      {bank.length === 0 && <Empty>No open ideas. Press ⌥⇧P anywhere to save one.</Empty>}
+                      {bank.map((i) => (
+                        <button key={i.id} className="studio-hook-pick" disabled={busy !== null} onClick={() => void openIdea(i)}>
+                          <span className="studio-idea-main">
+                            <strong className="truncate">{i.title}</strong>
+                            {i.notes && <span className="muted truncate">{i.notes.replace(/\s+/g, " ")}</span>}
+                          </span>
+                          {i.pillar && <span className={"studio-pick-pillar truncate studio-tone-" + pillarTone(i.pillar, pillars)}>{i.pillar}</span>}
+                          <span className="studio-idea-src">{i.status === "drafting" ? "Drafting" : sourceLabel(i.source)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div className="studio-idea-row">
                     <span className="studio-micro studio-idea-label">Idea</span>
                     <textarea className="studio-idea-input" rows={2} placeholder="One idea, in a sentence or two…" value={idea} onChange={(e) => setIdea(e.target.value)} />
@@ -473,12 +612,20 @@ export function Studio() {
             <section className="studio-card studio-composer">
               <div className="studio-composer-bar">
                 <div className="studio-composer-tools">
-                  <button className="studio-tool-btn" disabled={planHookList.length === 0} onClick={() => setHookPickerOpen((o) => !o)} title={planHookList.length === 0 ? "Import a plan with hooks to use this" : "Insert a hook from your plan"}>
+                  <button className="studio-tool-btn" aria-expanded={picker === "templates"} onClick={() => setPicker(picker === "templates" ? null : "templates")} title="Start from a post structure that works on X">
+                    <LayoutTemplate size={13} /> Templates
+                  </button>
+                  <button className="studio-tool-btn" disabled={planHookList.length === 0} aria-expanded={picker === "hooks"} onClick={() => setPicker(picker === "hooks" ? null : "hooks")} title={planHookList.length === 0 ? "Import a plan with hooks to use this" : "Insert a hook from your plan"}>
                     <Pin size={13} /> Insert Hook from Plan
                   </button>
                   <button className="studio-tool-btn" disabled={!body.trim()} onClick={flatten} title="Remove 1/, 2/ thread markers and merge thread posts into one standalone post">
-                    <UnfoldVertical size={13} /> Flatten Thread → Standalone
+                    <UnfoldVertical size={13} /> Flatten Thread
                   </button>
+                  {!hasVisual && (
+                    <button className="studio-tool-btn" disabled={!body.trim() || status === "published"} onClick={() => void pickVisual()} title="Save this draft and make a card for it in 03 Visuals">
+                      <ImagePlus size={13} /> Add visual
+                    </button>
+                  )}
                   {numberedThread(body) && <span className="studio-thread-chip">Looks like a thread</span>}
                 </div>
                 <div className={"studio-counter studio-counter-" + cTone} title={chars > charLimit ? "Over " + charLimit + " characters needs a Premium long post" : "Characters and lines"}>
@@ -491,6 +638,23 @@ export function Studio() {
                 </div>
               </div>
 
+              <div className="studio-rewrite" role="toolbar" aria-label="Rewrite with AI">
+                <span className="studio-rewrite-label"><Sparkles size={12} /> Rewrite</span>
+                {REWRITES.map((r) => (
+                  <button key={r.id} className={"studio-mini-btn studio-mini-ai " + (rewriting === r.id ? "studio-rewriting" : "")} disabled={busy !== null || !body.trim()} onClick={() => void rewrite(r.id)} title={r.hint}>
+                    {rewriting === r.id ? r.busy : r.label}
+                  </button>
+                ))}
+                {(history.undo.length > 0 || history.redo.length > 0) && (
+                  <span className="studio-history">
+                    <button className="studio-mini-btn" disabled={history.undo.length === 0 || busy !== null} onClick={() => stepHistory(undoChange)} title={history.undo.length ? "Go back to the text before: " + history.undo[history.undo.length - 1].label : undefined}>
+                      <Undo2 size={12} /> Undo{history.undo.length ? " " + history.undo[history.undo.length - 1].label.toLowerCase() : ""}
+                    </button>
+                    <button className="studio-mini-btn" disabled={history.redo.length === 0 || busy !== null} onClick={() => stepHistory(redoChange)} aria-label="Redo" title="Redo"><Redo2 size={12} /></button>
+                  </span>
+                )}
+              </div>
+
               {parent && (
                 <div className="ms-parent">
                   <Repeat2 size={13} />
@@ -499,7 +663,20 @@ export function Studio() {
                 </div>
               )}
 
-              {hookPickerOpen && (
+              {picker === "templates" && (
+                <div className="studio-hook-picker studio-template-grid">
+                  {templates.map((s) => (
+                    <button key={s.template.id} className="studio-template" onClick={() => applyTemplate(s)}>
+                      <strong>{s.template.label}</strong>
+                      <span className="muted">{s.template.when}</span>
+                      <span className="studio-template-open">{s.opener}</span>
+                      <small>{s.hook ? "Opens with a hook from your plan" : "Generic opening line"}</small>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {picker === "hooks" && (
                 <div className="studio-hook-picker">
                   {planHookList
                     .filter((h) => !pillar || !h.pillar || h.pillar === pillar)
@@ -509,7 +686,7 @@ export function Studio() {
                         className="studio-hook-pick"
                         onClick={() => {
                           insertHook(h);
-                          setHookPickerOpen(false);
+                          setPicker(null);
                         }}
                       >
                         {h.pillar && <span className={"studio-pick-pillar studio-tone-" + pillarTone(h.pillar, pillars)}>{h.pillar}</span>}
@@ -520,7 +697,7 @@ export function Studio() {
               )}
 
               {mode === "editor" ? (
-                <textarea className="studio-editor" placeholder="Write your post…" value={body} onChange={(e) => setBody(e.target.value)} spellCheck />
+                <textarea className="studio-editor" placeholder="Write your post…" value={body} onChange={(e) => setBody(e.target.value)} readOnly={busy === "rewrite"} aria-busy={busy === "rewrite"} spellCheck />
               ) : (
                 <div className="studio-preview">
                   <article className="studio-xpost">
@@ -532,6 +709,7 @@ export function Studio() {
                         <span className="muted">· {plannedAt ? shortSlot(new Date(plannedAt).toISOString(), now) : "now"}</span>
                       </div>
                       <div className="studio-xtext">{body.trim() ? body : <span className="muted">Your post preview appears here.</span>}</div>
+                      <VisualThumb path={visualPath} className="vis-thumb-feed" />
                       {firstReply.trim() && (
                         <div className="studio-xreply">
                           <div className="studio-xthread-line" aria-hidden />
@@ -547,6 +725,19 @@ export function Studio() {
                       )}
                     </div>
                   </article>
+                </div>
+              )}
+
+              {hasVisual && editing && (
+                <div className="studio-visual">
+                  <VisualThumb path={visualPath} />
+                  <span className="muted">Attached visual</span>
+                  {status !== "published" && (
+                    <>
+                      <button className="studio-mini-btn" onClick={() => void pickVisual()}><ImagePlus size={12} /> Replace</button>
+                      <button className="studio-mini-btn" onClick={() => void detachVisual(editing).catch((e: unknown) => setMessage({ tone: "bad", text: errorMessage(e) }))}><Trash2 size={12} /> Remove</button>
+                    </>
+                  )}
                 </div>
               )}
 
@@ -596,6 +787,19 @@ export function Studio() {
                   </div>
                 </div>
               </div>
+
+              {status !== "published" && (
+                <div className="studio-ship">
+                  <span className="muted">
+                    {placeholders(body).length > 0 ? "Fill in the [brackets] before you post." : direct.ready ? "Nothing is posted until you confirm." : "Perch never posts for you."}
+                  </span>
+                  <button className="studio-mini-btn" disabled={!body.trim()} onClick={() => void markPublished()} title="Use this after you posted it on X"><Check size={12} /> Mark published</button>
+                  {direct.ready && (
+                    <button className="studio-mini-btn px-btn" disabled={!body.trim() || busy !== null} onClick={() => void withSaved((d) => setPublishing(d))}><Send size={12} /> Publish directly to X</button>
+                  )}
+                  <button className="studio-mini-btn studio-ship-main" disabled={!body.trim()} onClick={() => void copyAndOpenComposer({ body }).catch((e: unknown) => setMessage({ tone: "bad", text: errorMessage(e) }))}><ExternalLink size={12} /> Copy &amp; Open X Composer</button>
+                </div>
+              )}
             </section>
 
             <section ref={splitRef} className="studio-card studio-tools">
@@ -700,7 +904,10 @@ export function Studio() {
                     return (
                       <li key={d.id}>
                         <button className={"studio-draft " + (d.id === editingId ? "studio-draft-active" : "")} onClick={() => loadDraft(d)} aria-current={d.id === editingId ? "true" : undefined}>
-                          <span className="studio-draft-preview">{draftPreview(d)}</span>
+                          <span className="studio-draft-top">
+                            <span className="studio-draft-preview">{draftPreview(d)}</span>
+                            <VisualThumb path={d.visual_path} className="vis-thumb-sm" />
+                          </span>
                           <span className="studio-draft-meta">
                             <span className={"studio-status studio-status-sm studio-status-" + tone}><span className="studio-status-dot" /> {statusLabel(d.status)}</span>
                             {p && (
@@ -724,6 +931,14 @@ export function Studio() {
           </aside>
         </div>
       </div>
+      {publishing && (
+        <PublishDialog
+          draft={publishing}
+          data={{ drafts: drafts.rows, posts: posts.rows }}
+          onDone={() => { if (editingId === publishing.id) setStatus("published"); }}
+          onClose={() => setPublishing(null)}
+        />
+      )}
     </div>
   );
 }

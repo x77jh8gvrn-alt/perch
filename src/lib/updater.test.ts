@@ -1,3 +1,4 @@
+import pkg from "../../package.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   APP_VERSION,
@@ -87,6 +88,7 @@ describe("status formatting", () => {
 describe("non-Tauri fallback", () => {
   it("detects the Vitest/browser environment as not Tauri", async () => {
     expect(await getCurrentVersion()).toBe(APP_VERSION);
+    expect(APP_VERSION).toBe(pkg.version);
     expect(await checkForPerchUpdate()).toEqual({ available: false, reason: "not-tauri" });
     await expect(installPerchUpdate()).rejects.toThrow(/desktop app/);
   });
