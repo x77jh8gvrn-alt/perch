@@ -1,7 +1,7 @@
 //! Local perch-cli agent bridge. Reads and writes the same SQLite database as the
 //! Perch GUI, reusing the app's migrations (db) and perch.plan.v1 import (plans).
 
-use crate::{db, ideas, plans, rhythm};
+use crate::{db, ideas, plans, reviews, rhythm};
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -30,6 +30,8 @@ COMMANDS:
   checklist uncheck <key|id>               Mark a checklist item not done
   draft list [--status draft|ready|published]
   draft add --text \"...\" [--pillar P] [--kind K] [--status S] [--planned-at ISO]
+            [--format text|image|quote|thread] [--parent-post ID]
+                                           --parent-post links a V2 to the post it repeats
   idea list [--status idea|drafting|ready|posted] [--pillar P] [--source S]
   idea add --title \"...\" [--notes N] [--pillar P] [--source-url URL] [--status S]
            [--source manual|scout|rss|reply|measure|quick-capture]
@@ -45,6 +47,14 @@ COMMANDS:
                                            Add a reply to the Engage Radar (default kind: why_queue)
   reply resolve <id>                       Mark a reply resolved (a unique id prefix works)
   reply delete <id>                        Delete a reply from the radar
+  review list [--week YYYY-MM-DD] [--all]  Sunday Batch Review: notes, focus, and the week's posts with verdicts
+  review add [--week YYYY-MM-DD] [--repeat \"...\"] [--fix \"...\"] [--stop \"...\"] [--focus \"...\"] [--followers N]
+                                           Repeat, Fix and Stop can each be given more than once. Running the same
+                                           review again adds nothing twice. --focus is next week's focus.
+  review add --post <id> --verdict <repeat|fix|stop> [--note N] [--week YYYY-MM-DD]
+                                           Tag one post, by its Perch id or X post id
+  review delete <id>                       Delete a review note or tag
+  audit ...                                Alias for review
   metrics log [--date YYYY-MM-DD] [--followers N] [--replies N] [--originals N]
   metrics list                             List logged daily metrics
   snapshot ...                             Alias for metrics log
@@ -98,6 +108,28 @@ fn take_opt(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, String
         i += 1;
     }
     Ok(found)
+}
+
+/// Every value of a flag that may be given more than once.
+fn take_all(args: &mut Vec<String>, flag: &str) -> Result<Vec<String>, String> {
+    let prefix = format!("{flag}=");
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == flag {
+            if i + 1 >= args.len() {
+                return Err(format!("{flag} needs a value"));
+            }
+            out.push(args.remove(i + 1));
+            args.remove(i);
+        } else if let Some(v) = args[i].strip_prefix(&prefix) {
+            out.push(v.to_string());
+            args.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    Ok(out)
 }
 
 fn take_int(args: &mut Vec<String>, flag: &str) -> Result<Option<i64>, String> {
@@ -512,6 +544,14 @@ fn draft_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out,
             let kind = take_opt(&mut args, "--kind")?;
             let status = take_opt(&mut args, "--status")?.unwrap_or_else(|| "draft".into());
             let planned = take_opt(&mut args, "--planned-at")?;
+            let format = take_opt(&mut args, "--format")?.unwrap_or_default();
+            if !["", "text", "image", "quote", "thread"].contains(&format.as_str()) {
+                return Err(format!("--format must be text, image, quote, or thread, got '{format}'"));
+            }
+            let parent = match take_opt(&mut args, "--parent-post")? {
+                Some(p) => json!(s(&reviews::find_post(conn, &p)?["id"])),
+                None => Value::Null,
+            };
             let body = text_arg.ok_or("usage: perch-cli draft add --text \"...\" [--pillar P] [--kind K] [--status S]")?;
             if body.trim().is_empty() {
                 return Err("draft text is empty".into());
@@ -531,6 +571,8 @@ fn draft_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out,
             row.insert("body".into(), json!(body));
             row.insert("pillar".into(), json!(pillar.as_deref().unwrap_or("").trim()));
             row.insert("angle".into(), angle.map(Value::String).unwrap_or(Value::Null));
+            row.insert("format".into(), json!(format));
+            row.insert("parent_post_id".into(), parent);
             row.insert("status".into(), json!(status));
             row.insert("planned_at".into(), planned.map(Value::String).unwrap_or(Value::Null));
             row.insert("created_at".into(), json!(ts));
@@ -723,6 +765,93 @@ fn reply_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out,
     }
 }
 
+fn review_text(view: &Value) -> String {
+    let mut t = format!("Sunday Batch Review, week of {}\n", s(&view["week_start"]));
+    for (key, title) in [("repeat", "Repeat"), ("fix", "Fix"), ("stop", "Stop")] {
+        for r in view[key].as_array().into_iter().flatten() {
+            t.push_str(&format!("  #{:<4} {title:<7} {}\n", s(&r["id"]), s(&r["note"])));
+        }
+    }
+    if !view["focus"].is_null() {
+        t.push_str(&format!("  #{:<4} Focus   {}\n", s(&view["focus"]["id"]), s(&view["focus"]["note"])));
+    }
+    let posts = view["posts"].as_array().cloned().unwrap_or_default();
+    t.push_str(&format!("{} post{}\n", posts.len(), if posts.len() == 1 { "" } else { "s" }));
+    for p in &posts {
+        let short: String = s(&p["body"]).replace('\n', " ").chars().take(70).collect();
+        t.push_str(&format!("  post {:<5} {:<7} {:>8} views  {}\n", s(&p["id"]), s(&p["verdict"]), s(&p["views"]), short));
+    }
+    t
+}
+
+fn review_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out, String> {
+    let week_of = |day: Option<String>| reviews::week_start(&day.unwrap_or_else(today));
+    match sub {
+        "list" | "show" => {
+            let all = args.iter().position(|a| a == "--all").map(|i| args.remove(i)).is_some();
+            let day = take_day(&mut args, "--week")?;
+            no_extra(&args)?;
+            if !all {
+                let view = reviews::week_view(conn, &week_of(day)?, local_day_of)?;
+                return Ok(Out { text: review_text(&view), json: view });
+            }
+            if day.is_some() {
+                return Err("use --week or --all, not both".into());
+            }
+            let mut weeks: Vec<String> = db::list(conn, "batch_reviews")?.iter().filter_map(|r| r["week_start"].as_str().map(str::to_string)).collect();
+            weeks.sort();
+            weeks.dedup();
+            let views = weeks.iter().rev().map(|w| reviews::week_view(conn, w, local_day_of)).collect::<Result<Vec<_>, _>>()?;
+            let text = if views.is_empty() { "No reviews yet\n".to_string() } else { views.iter().map(review_text).collect::<Vec<_>>().join("\n") };
+            Ok(Out { json: json!(views), text })
+        }
+        "add" => {
+            let usage = "usage: perch-cli review add [--week YYYY-MM-DD] [--repeat T] [--fix T] [--stop T] [--focus T] [--followers N], or review add --post <id> --verdict <repeat|fix|stop> [--note N]";
+            let week = week_of(take_day(&mut args, "--week")?)?;
+            let post = take_opt(&mut args, "--post")?;
+            let verdict = take_opt(&mut args, "--verdict")?;
+            let note = take_opt(&mut args, "--note")?;
+            let followers = take_int(&mut args, "--followers")?;
+            let focus = take_opt(&mut args, "--focus")?;
+            let mut notes: Vec<(String, String)> = Vec::new();
+            for key in reviews::VERDICTS {
+                notes.extend(take_all(&mut args, &format!("--{key}"))?.into_iter().map(|v| (key.to_string(), v)));
+            }
+            notes.extend(focus.map(|f| (reviews::FOCUS.to_string(), f)));
+            no_extra(&args)?;
+            if post.is_some() != verdict.is_some() || (note.is_some() && post.is_none()) || (post.is_none() && notes.is_empty()) {
+                return Err(usage.into());
+            }
+            // All or nothing, so a mistake in one flag never leaves half a review behind.
+            let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+            if let (Some(p), Some(v)) = (&post, &verdict) {
+                let id = reviews::find_post(conn, p)?["id"].as_i64().unwrap_or(0);
+                reviews::tag_post(conn, &week, id, v, note.as_deref())?;
+            }
+            let changed = reviews::add_notes(conn, &week, &notes)? + usize::from(post.is_some());
+            if let Some(f) = followers {
+                metrics_log(conn, vec!["--followers".into(), f.to_string()])?;
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+            let view = reviews::week_view(conn, &week, local_day_of)?;
+            let text = format!("Saved {changed} review {}\n{}", if changed == 1 { "entry" } else { "entries" }, review_text(&view));
+            Ok(Out { json: view, text })
+        }
+        "delete" => {
+            let [id] = args.as_slice() else {
+                return Err("usage: perch-cli review delete <id>".into());
+            };
+            let id: i64 = id.trim_start_matches('#').parse().map_err(|_| "review id must be a number".to_string())?;
+            if db::get(conn, "batch_reviews", id)?.is_none() {
+                return Err(format!("review #{id} not found"));
+            }
+            db::delete(conn, "batch_reviews", id)?;
+            Ok(Out { json: json!({ "deleted": id }), text: format!("Deleted review #{id}\n") })
+        }
+        other => Err(format!("unknown review command '{other}' (list, add, delete)")),
+    }
+}
+
 fn metrics_log(conn: &Connection, mut args: Vec<String>) -> Result<Out, String> {
     let day = take_day(&mut args, "--date")?.unwrap_or_else(today);
     let followers = take_int(&mut args, "--followers")?;
@@ -823,6 +952,7 @@ pub fn run_cli(argv: &[String]) -> (String, i32) {
             "idea" | "ideas" => idea_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
             "slot" | "slots" => slot_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
             "reply" | "replies" => reply_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
+            "review" | "reviews" | "audit" => review_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
             "metrics" => metrics_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
             "snapshot" => metrics_log(&conn, tail),
             other => Err(format!("unknown command '{other}'. Run perch-cli help.")),
@@ -1054,6 +1184,49 @@ mod tests {
         assert_eq!(run(&dbp, &["reply", "list", "--kind", "high_leverage"]).0.as_array().unwrap().len(), 1);
         assert_eq!(run(&dbp, &["reply", "delete", id]).1, 0);
         assert_eq!(run(&dbp, &["reply", "delete", id]).1, 1);
+        let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
+    }
+
+    #[test]
+    fn review_add_is_repeatable_and_shares_the_app_table() {
+        let dbp = temp_db("review");
+        // 2026-12-20 is a Sunday, so its week starts on Monday 2026-12-14.
+        let audit = ["review", "add", "--week", "2026-12-20", "--repeat", "Contrast hooks", "--repeat", "Numbers first", "--fix", "Post at 18:30", "--stop", "Links in the post", "--focus", "Ship 14 originals", "--followers", "3,400"];
+        let (a, c) = run(&dbp, &audit);
+        assert_eq!(c, 0, "{a}");
+        assert_eq!(a["week_start"], "2026-12-14");
+        assert_eq!((a["repeat"].as_array().unwrap().len(), a["focus"]["note"].as_str()), (2, Some("Ship 14 originals")));
+        run(&dbp, &audit);
+        assert_eq!(run(&dbp, &["audit", "add", "--week", "2026-12-14", "--focus", "Two a day"]).1, 0);
+        let conn = db::open(&dbp).unwrap();
+        let rows = db::list(&conn, "batch_reviews").unwrap();
+        assert_eq!(rows.len(), 5, "same lines are not added twice and the focus is replaced");
+        assert_eq!(rows.iter().filter(|r| r["verdict"] == "focus").map(|r| s(&r["note"])).collect::<Vec<_>>(), ["Two a day"]);
+        assert_eq!(db::list(&conn, "daily_metrics").unwrap()[0]["followers"], 3400);
+
+        // A post tagged in the app is updated in place, and its note survives.
+        conn.execute("INSERT INTO published_posts (id, x_post_id, body, published_at, views) VALUES (7, '1990', 'hook', '2026-12-16T10:00:00Z', 900)", []).unwrap();
+        conn.execute("INSERT INTO batch_reviews (week_start, post_id, verdict, note, created_at) VALUES ('2026-12-14', 7, 'fix', 'from the app', 'x')", []).unwrap();
+        let (t, c) = run(&dbp, &["review", "add", "--week", "2026-12-14", "--post", "1990", "--verdict", "repeat"]);
+        assert_eq!(c, 0, "{t}");
+        assert_eq!(t["posts"].as_array().unwrap().len(), 1);
+        assert_eq!((t["posts"][0]["verdict"].as_str(), t["posts"][0]["note"].as_str()), (Some("repeat"), Some("from the app")));
+
+        // A bad flag writes nothing.
+        let before = db::list(&conn, "batch_reviews").unwrap().len();
+        for bad in [vec!["review", "add"], vec!["review", "add", "--post", "7"], vec!["review", "add", "--stop", "x", "--post", "404", "--verdict", "fix"], vec!["review", "add", "--post", "7", "--verdict", "meh"], vec!["review", "add", "--stop", "x", "--typo"], vec!["review", "add", "--fix", " "]] {
+            assert_eq!(run(&dbp, &bad).1, 1, "{bad:?}");
+        }
+        assert_eq!(db::list(&conn, "batch_reviews").unwrap().len(), before);
+        assert_eq!(run(&dbp, &["review", "list", "--all"]).0.as_array().unwrap().len(), 1);
+        let id = s(&t["repeat"][0]["id"]);
+        assert_eq!(run(&dbp, &["review", "delete", &id]).1, 0);
+        assert_eq!(run(&dbp, &["review", "delete", &id]).1, 1);
+
+        // A V2 draft carries its link and format.
+        let (d, c) = run(&dbp, &["draft", "add", "--text", "again", "--parent-post", "1990", "--format", "image"]);
+        assert_eq!((c, d["parent_post_id"].as_str(), d["format"].as_str()), (0, Some("7"), Some("image")));
+        assert_eq!(run(&dbp, &["draft", "add", "--text", "again", "--parent-post", "404"]).1, 1);
         let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
     }
 

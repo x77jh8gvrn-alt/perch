@@ -613,6 +613,49 @@ export function reviveDoc(raw: unknown, handle = "@JSDevlife"): VisualDoc {
   return doc;
 }
 
+/** Another tab leaves a post here, and Visuals reads it once when it opens. */
+export const VISUAL_SEED_KEY = "perch:visuals-seed";
+
+export interface VisualSeed {
+  post_id: number;
+  body: string;
+  pillar: string;
+  views: number | null;
+  likes: number | null;
+  replies: number | null;
+  reposts: number | null;
+  bookmarks: number | null;
+  /** Views divided by the median. */
+  multiple: number | null;
+}
+
+function compact(n: number): string {
+  const short = (v: number) => String(v >= 100 ? Math.round(v) : Math.round(v * 10) / 10);
+  // 999,950 and up would round to "1000K".
+  return n >= 999_500 ? short(n / 1e6) + "M" : n >= 10_000 ? short(n / 1000) + "K" : n.toLocaleString("en-US");
+}
+
+/** Fills the card from a published post: its first line as the title and its numbers as the big stat. Colors, size and footer stay. */
+export function docFromPost(seed: VisualSeed, doc: VisualDoc): VisualDoc {
+  const raw = seed.body.trim();
+  const lines = cleanLines(raw);
+  const counts: [string, string, number | null][] = [["like", "likes", seed.likes], ["reply", "replies", seed.replies], ["repost", "reposts", seed.reposts], ["bookmark", "bookmarks", seed.bookmarks]];
+  const points = counts.flatMap(([one, many, n]) => (n ? [compact(n) + " " + (n === 1 ? one : many)] : []));
+  return {
+    ...doc,
+    template: seed.views ? "stat" : "quote",
+    eyebrow: seed.pillar,
+    title: clip(lines[0] ?? "Untitled post", TITLE_MAX),
+    stat: {
+      hero: seed.views ? compact(seed.views) : doc.stat.hero,
+      heroCaption: "views on one post" + (seed.multiple !== null && seed.multiple >= 1.5 ? ", " + seed.multiple.toFixed(1) + "× my median" : ""),
+      points,
+    },
+    quote: { ...doc.quote, quote: clip(raw.replace(/\s+/g, " "), 220), tag: seed.pillar },
+    feedText: raw.length > 280 ? raw.slice(0, 277) + "…" : raw,
+  };
+}
+
 /** Short text summary stored with a draft saved from the studio. */
 export function draftBodyFor(doc: VisualDoc): string {
   if (doc.feedText.trim() && doc.feedPreview) return doc.feedText.trim();

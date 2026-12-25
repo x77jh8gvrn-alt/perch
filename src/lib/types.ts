@@ -102,6 +102,8 @@ export interface Idea {
 
 export type DraftStatus = "draft" | "ready" | "published";
 
+export type PostFormat = "text" | "image" | "quote" | "thread";
+
 export interface Draft {
   id: number;
   profile_id: number;
@@ -119,6 +121,9 @@ export interface Draft {
   updated_at: string;
   channel?: string;
   pillar?: string;
+  /** Empty means Studio works it out from the draft when it is published. */
+  format?: PostFormat | "";
+  /** The published post this draft repeats: its Perch id as text, or its X post id. */
   parent_post_id?: string | null;
 }
 
@@ -137,6 +142,9 @@ export interface PublishedPost {
   is_v2_candidate: number;
   channel?: string;
   pillar?: string;
+  /** Empty when nobody has said which, as with imported posts. */
+  format?: PostFormat | "";
+  /** Set on a V2: the original's Perch id as text, or its X post id. */
   parent_post_id?: string | null;
   visual_path?: string | null;
 }
@@ -152,12 +160,13 @@ export interface DailyMetric {
 
 export type Verdict = "repeat" | "fix" | "stop";
 
+/** With a post_id: that post's verdict. Without one: a general note for the week, or next week's focus. */
 export interface BatchReview {
   id: number;
   profile_id: number;
   week_start: string;
   post_id: number | null;
-  verdict: Verdict;
+  verdict: Verdict | "focus";
   note: string | null;
   created_at: string;
 }

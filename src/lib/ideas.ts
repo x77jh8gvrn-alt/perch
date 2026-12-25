@@ -1,4 +1,4 @@
-import type { Draft, FeedItem, Idea, IdeaSource, IdeaStatus, RadarItem, ScoutItem } from "./types";
+import type { Draft, FeedItem, Idea, IdeaSource, IdeaStatus, PublishedPost, RadarItem, ScoutItem } from "./types";
 import { parseXPostUrl } from "./channels/xRules";
 import { listIdeas, updateIdeaStatus, upsertIdea, upsertRow } from "./storage";
 
@@ -102,6 +102,12 @@ export function ideaFromRadar(item: Pick<RadarItem, "excerpt" | "author_handle" 
   };
 }
 
+/** A post worth repeating. The link lets a draft made from the idea be compared with the original. */
+export function ideaFromPost(p: Pick<PublishedPost, "body" | "pillar" | "x_post_id">): IdeaInput {
+  const { title, rest } = splitTitle(p.body.trim() || "Post without text");
+  return { title, notes: rest, pillar: p.pillar ?? "", source: "measure", source_url: p.x_post_id ? "https://x.com/i/status/" + p.x_post_id : "", status: "idea" };
+}
+
 export interface IdeaFilter {
   pillar: string;
   source: IdeaSource | "all";
@@ -146,14 +152,17 @@ function draftBody(idea: Idea): string {
 
 /** Draft row for an idea. Studio shows source_url in the first-reply field, so links stay out of the post. */
 export function draftFromIdea(idea: Idea, nowIso: string): Partial<Draft> {
+  // An idea saved in Measure repeats one of your own posts, so it links to that post instead of quoting it.
+  const original = idea.source === "measure" ? parseXPostUrl(idea.source_url)?.id ?? null : null;
   return {
+    parent_post_id: original,
     body: draftBody(idea),
     status: "draft",
     channel: "x",
     pillar: idea.pillar,
     angle: idea.pillar ? "pillar:" + idea.pillar : null,
     idea_id: idea.id,
-    source_url: idea.source_url || null,
+    source_url: original ? null : idea.source_url || null,
     created_at: nowIso,
     updated_at: nowIso,
   };

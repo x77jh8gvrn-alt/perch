@@ -11,6 +11,7 @@ import {
   PenLine,
   Pin,
   Plus,
+  Repeat2,
   Save,
   Sparkles,
   Star,
@@ -38,7 +39,10 @@ import {
   type AngleDraft,
 } from "../lib/writer";
 import { activePlan, planHooks, planPillars, type PlanHook } from "../lib/plans";
-import { flattenThread } from "../lib/thread";
+import { flattenThread, numberedThread } from "../lib/thread";
+import { takeStudioSeed, type StudioSeed } from "../lib/studioSeed";
+import { splitFor } from "../lib/repurpose";
+import { POST_FORMATS, draftFormat, findParent, formatLabel } from "../lib/postMeta";
 import { activeChannel } from "../lib/channels/xAdapter";
 import { syncIdeaForDraft } from "../lib/ideas";
 import {
@@ -60,36 +64,7 @@ import {
   toLocalInput,
   type DraftFilter,
 } from "../lib/studioView";
-import type { Draft, DraftStatus, GrowthPlan, Profile, Provider, PublishedPost, VoiceSample } from "../lib/types";
-
-interface Seed {
-  body?: string;
-  source_url?: string | null;
-  context?: string;
-  /** Where the context came from, shown above the lab. */
-  label?: string;
-  angle?: string;
-  pillar?: string;
-  /** ISO time of the posting slot this draft is for. */
-  planned_at?: string;
-}
-
-function takeSeed(): Seed | null {
-  const raw = sessionStorage.getItem("perch:studio-seed");
-  if (!raw) return null;
-  sessionStorage.removeItem("perch:studio-seed");
-  try {
-    return JSON.parse(raw) as Seed;
-  } catch {
-    return null;
-  }
-}
-
-/** Numbered thread markers (1/, 2/, 🧵) — blank-line paragraphs alone are normal standalone rhythm. */
-function numberedThread(text: string): boolean {
-  const markers = text.split("\n").filter((l) => /^\s*(?:\(?\d{1,2}\s*\/|\d{1,2}[.)]\s)/.test(l)).length;
-  return markers >= 2 || /🧵/u.test(text);
-}
+import type { Draft, DraftStatus, GrowthPlan, PostFormat, Profile, Provider, PublishedPost, VoiceSample } from "../lib/types";
 
 const charLimit = activeChannel.limits.standard;
 const EMPTY_HOOKS = ["", "", "", "", ""];
@@ -110,16 +85,19 @@ export function Studio() {
   const [labOpen, setLabOpen] = useState(true);
   const [mode, setMode] = useState<"editor" | "preview">("editor");
   const [filter, setFilter] = useState<DraftFilter>("all");
-  const [toolsOpen, setToolsOpen] = useState(false);
   const slotRef = useRef<HTMLInputElement>(null);
+  const splitRef = useRef<HTMLElement>(null);
 
   const [provider] = useLocalSetting<Provider>("provider", "xai");
   const [model] = useLocalSetting<string>("model", "");
   const [ollamaUrl] = useLocalSetting<string>("ollamaUrl", "http://localhost:11434");
 
-  const [seed] = useState<Seed | null>(() => takeSeed());
+  const [seed] = useState<StudioSeed | null>(() => takeStudioSeed());
+  const [toolsOpen, setToolsOpen] = useState(Boolean(seed?.split));
+  const [parentId, setParentId] = useState<string | null>(seed?.parent_post_id ?? null);
+  const [format, setFormat] = useState<PostFormat | "">("");
   const [pillar, setPillar] = useState<string>(seed?.pillar ?? "");
-  const [idea, setIdea] = useState(seed?.context ?? "");
+  const [idea, setIdea] = useState(seed?.idea ?? seed?.context ?? "");
   const [body, setBody] = useState(seed?.body ?? "");
   // source_url is the post being quoted on quote drafts, and the first-reply link on every other draft.
   const [sourceUrl, setSourceUrl] = useState<string | null>(seed?.source_url ?? null);
@@ -127,10 +105,10 @@ export function Studio() {
   const [angle, setAngle] = useState<string | null>(seed?.angle ?? null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [status, setStatus] = useState<DraftStatus>("draft");
-  const [hooks, setHooks] = useState<string[]>(EMPTY_HOOKS);
+  const [hooks, setHooks] = useState<string[]>(() => EMPTY_HOOKS.map((h, i) => seed?.hooks?.[i] ?? h));
   const [pickedHook, setPickedHook] = useState<number | null>(null);
-  const [split, setSplit] = useState<AngleDraft[]>([]);
-  const [ideaId, setIdeaId] = useState<string | null>(null);
+  const [split, setSplit] = useState<AngleDraft[]>(() => splitFor(seed));
+  const [ideaId, setIdeaId] = useState<string | null>(() => (seed?.split ? newIdeaId() : null));
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: "ok" | "warn" | "bad"; text: string } | null>(null);
   const [plannedAt, setPlannedAt] = useState(seed?.planned_at ? toLocalInput(seed.planned_at) : "");
@@ -171,6 +149,11 @@ export function Studio() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drafts.rows, drafts.loading]);
 
+  // Arriving to split a post: the five drafts are below the composer.
+  useEffect(() => {
+    if (seed?.split) splitRef.current?.scrollIntoView({ block: "start" });
+  }, [seed]);
+
   function loadDraft(d: Draft) {
     setEditingId(d.id);
     setStatus(d.status);
@@ -179,6 +162,8 @@ export function Studio() {
     setAngle(d.angle?.startsWith("pillar:") ? null : d.angle);
     setSourceUrl(d.source_url);
     setIdeaId(d.idea_id);
+    setParentId(d.parent_post_id ?? null);
+    setFormat(d.format ?? "");
     setPlannedAt(d.planned_at ? toLocalInput(d.planned_at) : "");
     setPickedHook(null);
     setFirstReply(d.angle === "quote" ? "" : d.source_url ?? "");
@@ -280,6 +265,8 @@ export function Studio() {
       angle: angle ?? (pillar ? "pillar:" + pillar : null),
       idea_id: ideaId,
       pillar,
+      format,
+      parent_post_id: parentId,
       source_url: angle === "quote" ? sourceUrl : firstReply.trim() || null,
       hook_options: JSON.stringify(hooks.filter((h) => h.trim())),
       preflight_score: result.score,
@@ -299,7 +286,7 @@ export function Studio() {
     for (const s of split) {
       if (!s.body.trim()) continue;
       const r = scoreDraft(s.body, { publishedAt: posts.rows.map((p) => p.published_at), now });
-      await drafts.save({ body: s.body, angle: s.angle, pillar, idea_id: id, status: "draft", preflight_score: r.score, preflight_flags: JSON.stringify(r.flags), created_at: nowIso, updated_at: nowIso });
+      await drafts.save({ body: s.body, angle: s.angle, pillar, parent_post_id: parentId, idea_id: id, status: "draft", preflight_score: r.score, preflight_flags: JSON.stringify(r.flags), created_at: nowIso, updated_at: nowIso });
     }
     setMessage({ tone: "ok", text: "Saved the split posts to the queue." });
   };
@@ -311,6 +298,8 @@ export function Studio() {
     setAngle(null);
     setSourceUrl(null);
     setIdeaId(null);
+    setParentId(null);
+    setFormat("");
     setPlannedAt("");
     setPickedHook(null);
     setFirstReply("");
@@ -347,6 +336,9 @@ export function Studio() {
   const pillarIdx = pillars.findIndex((p) => p.name === pillar);
   const activePillarTone = pillar ? pillarTone(pillar, pillars) : "slate";
   const ringScore = body.trim() ? result.score : 0;
+  const parent = findParent(parentId, posts.rows);
+  const visualPath = drafts.rows.find((d) => d.id === editingId)?.visual_path ?? null;
+  const autoFormat = draftFormat({ body, angle, visual_path: visualPath, format: "" });
 
   return (
     <div className="studio-page">
@@ -370,22 +362,30 @@ export function Studio() {
             </select>
             <ChevronDown size={13} className="studio-pillar-chev" aria-hidden />
           </label>
-          {angle && <span className="chip">{ANGLE_LABEL[angle as keyof typeof ANGLE_LABEL] ?? angle}</span>}
+          <label className="studio-pillar studio-tone-indigo" title="Post format, used by the breakdown in Measure">
+            <span className="studio-pillar-label">Format</span>
+            <select value={format} onChange={(e) => setFormat(e.target.value as PostFormat | "")} aria-label="Post format">
+              <option value="">Auto: {formatLabel(autoFormat)}</option>
+              {POST_FORMATS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+            </select>
+            <ChevronDown size={13} className="studio-pillar-chev" aria-hidden />
+          </label>
+          {angle && <span className="chip studio-angle">{ANGLE_LABEL[angle as keyof typeof ANGLE_LABEL] ?? (angle === "v2" ? "V2" : angle)}</span>}
           <div className="seg studio-mode" role="tablist" aria-label="Studio view">
-            <button role="tab" aria-selected={mode === "editor"} className={"seg-btn " + (mode === "editor" ? "seg-btn-active" : "")} onClick={() => setMode("editor")}>
-              <PenLine size={13} /> Editor
+            <button role="tab" aria-label="Editor" aria-selected={mode === "editor"} className={"seg-btn " + (mode === "editor" ? "seg-btn-active" : "")} onClick={() => setMode("editor")}>
+              <PenLine size={13} /> <span className="studio-tab-text">Editor</span>
             </button>
-            <button role="tab" aria-selected={mode === "preview"} className={"seg-btn " + (mode === "preview" ? "seg-btn-active" : "")} onClick={() => setMode("preview")}>
-              <Eye size={13} /> X Feed Preview
+            <button role="tab" aria-label="X Feed Preview" aria-selected={mode === "preview"} className={"seg-btn " + (mode === "preview" ? "seg-btn-active" : "")} onClick={() => setMode("preview")}>
+              <Eye size={13} /> <span className="studio-wide">X Feed Preview</span><span className="studio-narrow studio-tab-text">Preview</span>
             </button>
           </div>
         </div>
         <div className="studio-topbar-right">
-          <button className="btn" onClick={newDraft}>
-            <Plus size={14} /> New
+          <button className="btn" onClick={newDraft} aria-label="New draft">
+            <Plus size={14} /> <span className="studio-wide">New</span>
           </button>
-          <button className="btn" onClick={() => void saveDraft("draft")} title="Save draft (⌘S)">
-            <Save size={14} /> Save draft
+          <button className="btn" onClick={() => void saveDraft("draft")} title="Save draft (⌘S)" aria-label="Save draft">
+            <Save size={14} /> <span className="studio-wide">Save draft</span>
           </button>
           <button
             className={"btn btn-primary studio-ready-btn " + (status === "ready" ? "studio-ready-on" : "")}
@@ -491,6 +491,14 @@ export function Studio() {
                 </div>
               </div>
 
+              {parent && (
+                <div className="ms-parent">
+                  <Repeat2 size={13} />
+                  <span className="truncate">Follows up on “{draftPreview(parent)}”{parent.views !== null && <span className="muted"> · {parent.views.toLocaleString()} views to beat</span>}</span>
+                  <button className="studio-mini-btn" onClick={() => setParentId(null)} title="Stop comparing this post with the original">Unlink</button>
+                </div>
+              )}
+
               {hookPickerOpen && (
                 <div className="studio-hook-picker">
                   {planHookList
@@ -590,7 +598,7 @@ export function Studio() {
               </div>
             </section>
 
-            <section className="studio-card studio-tools">
+            <section ref={splitRef} className="studio-card studio-tools">
               <button className="studio-tools-toggle" onClick={() => setToolsOpen((o) => !o)} aria-expanded={toolsOpen}>
                 <span className="studio-card-title">
                   <span className="studio-icon-badge studio-icon-indigo"><Sparkles size={13} /></span>

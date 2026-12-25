@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CalendarDays, CalendarPlus, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, ExternalLink, ListOrdered, PenLine, Plus, Radio, Settings2, SunMedium } from "lucide-react";
 import { Empty, Notice, errorMessage } from "../components/ui";
 import { PillarTag } from "../components/PillarChips";
@@ -33,7 +33,7 @@ import {
   type RhythmEntry,
 } from "../lib/rhythmView";
 import type { DailyMetric, Draft, GrowthPlan, PublishedPost, RadarKind } from "../lib/types";
-import { ConfirmDelete, DraftDialog, DraftStatusPill, PauseDialog, SlotManager, SlotPicker, SpacingWarning, whenLabel, type DraftActions, type PendingPlace } from "./RhythmDialogs";
+import { ConfirmDelete, DraftDialog, DraftStatusPill, PauseDialog, SlotManager, SlotPicker, SpacingWarning, whenLabel, type DraftActions, type PendingPlace, type SlotSeed } from "./RhythmDialogs";
 import { EngageRadar } from "./RhythmEngage";
 
 export type RhythmTab = "calendar" | "day" | "queue" | "engage";
@@ -51,6 +51,9 @@ interface Props {
   onEditDraft: (id: number) => void;
   /** Opens an empty Studio draft planned for this time. */
   onWriteFor: (iso: string) => void;
+  /** Opens the slot manager right away, with this day and time filled in. */
+  slotSeed: SlotSeed | null;
+  onSlotSeedUsed: () => void;
 }
 
 /** What the calendar, day view and tray share. */
@@ -67,7 +70,7 @@ interface Board {
   guard: (work: () => Promise<unknown>) => Promise<void>;
 }
 
-export function Rhythm({ tab, onTab, onEditDraft, onWriteFor }: Props) {
+export function Rhythm({ tab, onTab, onEditDraft, onWriteFor, slotSeed, onSlotSeedUsed }: Props) {
   const drafts = useRows<Draft>("drafts");
   const posts = useRows<PublishedPost>("published_posts");
   const daily = useRows<DailyMetric>("daily_metrics");
@@ -85,7 +88,12 @@ export function Rhythm({ tab, onTab, onEditDraft, onWriteFor }: Props) {
   const [openId, setOpenId] = useState<number | null>(null);
   const [pickAt, setPickAt] = useState<number | null>(null);
   const [warning, setWarning] = useState<PendingPlace | null>(null);
-  const [slotsOpen, setSlotsOpen] = useState<"add" | "manage" | null>(null);
+  const [slotsOpen, setSlotsOpen] = useState<"add" | "manage" | null>(slotSeed ? "add" : null);
+  // The open dialog has copied the seed by now, so the next visit starts without it.
+  useEffect(() => {
+    if (slotSeed) onSlotSeedUsed();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [pauseOpen, setPauseOpen] = useState(false);
   const [kind, setKind] = useState<RadarKind>("audition_reply");
 
@@ -234,7 +242,7 @@ export function Rhythm({ tab, onTab, onEditDraft, onWriteFor }: Props) {
         />
       )}
       {warning && <SpacingWarning pending={warning} onPlace={(at) => { void schedule(warning.draft, at); setWarning(null); }} onClose={() => setWarning(null)} />}
-      {slotsOpen && <SlotManager slots={slots.rows} pillars={pillars} adding={slotsOpen === "add"} onClose={() => setSlotsOpen(null)} />}
+      {slotsOpen && <SlotManager slots={slots.rows} pillars={pillars} adding={slotsOpen === "add"} initial={slotSeed} onClose={() => setSlotsOpen(null)} />}
       {pauseOpen && (
         <PauseDialog
           days={streak.days}

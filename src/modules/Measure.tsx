@@ -1,336 +1,381 @@
-import { useMemo, useRef, useState } from "react";
-import { Download, Plus, Sparkles, Trash2, Wand2 } from "lucide-react";
-import { Card, Empty, Notice, fmtDate, fmtNum } from "../components/ui";
-import { useRows } from "../lib/hooks";
-import { downloadText, upsertRow } from "../lib/storage";
-import { detectV2Candidates, followerChange, followerSeries, medianViews, parseAnalyticsCsv, weekStart } from "../lib/analytics";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { CalendarClock, Eye, Info, Lightbulb, MessagesSquare, PenLine, Plus, Sparkles, Target, TrendingUp, Trophy, Upload, Users, Wand2 } from "lucide-react";
+import { Empty, Notice, errorMessage, fmtDate, fmtNum } from "../components/ui";
+import { PillarTag } from "../components/PillarChips";
+import { useIdeas, useLocalSetting, useNow, usePostingSlots, useRows } from "../lib/hooks";
+import { grokRefreshMetrics, upsertIdea } from "../lib/storage";
+import { V2_MULTIPLIER, followerSeries, medianViews, parseAnalyticsCsv } from "../lib/analytics";
 import { localDay } from "../lib/spacing";
-import { buildReviewMarkdown } from "../lib/review";
-import { activePlan, targetCurve } from "../lib/plans";
-import { grokRefreshMetrics } from "../lib/storage";
-import type { BatchReview, DailyMetric, Draft, GrowthPlan, Profile, PublishedPost, Verdict } from "../lib/types";
+import { activePlan, planPillars, targetCurve } from "../lib/plans";
+import { formatLabel, matchPost, resolvePosts, type IncomingPost } from "../lib/postMeta";
+import { draftV2, openV2, rewriteSeed, splitSeed } from "../lib/repurpose";
+import { ideaFromPost, type IdeaInput } from "../lib/ideas";
+import { RANGES, computeKpis, inRange, rangeFor, takeaways, topPosts, v2Links, type Kpis, type Range, type RangeId, type Takeaway } from "../lib/measureView";
+import type { StudioSeed } from "../lib/studioSeed";
+import type { VisualSeed } from "../lib/visualsModel";
+import type { BatchReview, DailyMetric, Draft, GrowthPlan, Profile, PublishedPost } from "../lib/types";
+import type { SlotSeed } from "./RhythmDialogs";
+import { RepurposeMenu, SectionHead, V2Badge, type RepurposeAction } from "./MeasureParts";
+import { BestTimes, Breakdowns } from "./MeasureInsights";
+import { PostDialog, PostLog } from "./MeasureLog";
+import { SundayReview } from "./MeasureReview";
 
-export function Measure({ onOpenStudio }: { onOpenStudio: () => void }) {
+interface Props {
+  onOpenDraft: (id: number) => void;
+  onOpenStudio: (seed: StudioSeed) => void;
+  onOpenVisuals: (seed: VisualSeed) => void;
+  onOpenIdeas: () => void;
+  onOpenSlots: (seed: SlotSeed) => void;
+}
+
+type Metrics = Pick<PublishedPost, "views" | "likes" | "replies" | "reposts" | "bookmarks">;
+
+export function Measure({ onOpenDraft, onOpenStudio, onOpenVisuals, onOpenIdeas, onOpenSlots }: Props) {
   const posts = useRows<PublishedPost>("published_posts");
+  const drafts = useRows<Draft>("drafts");
   const daily = useRows<DailyMetric>("daily_metrics");
   const reviews = useRows<BatchReview>("batch_reviews");
   const plans = useRows<GrowthPlan>("growth_plans");
   const profiles = useRows<Profile>("profiles");
-  const plan = activePlan(plans.rows);
-  const target = useMemo(() => (plan ? targetCurve(plan) : []), [plan]);
-  const [syncing, setSyncing] = useState(false);
-  const [syncMsg, setSyncMsg] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+  const slots = usePostingSlots();
+  const { ideas } = useIdeas();
+  const now = useNow(60_000);
+  const plan = activePlan(plans.rows) ?? null;
+  const pillars = useMemo(() => planPillars(plan), [plan]);
+  const planStarted = plan !== null && plan.start_date <= localDay(new Date(now));
 
-  const syncWithGrok = async () => {
-    const handle = plan?.handle || profiles.rows[0]?.handle || "";
-    if (!handle) return setSyncMsg({ tone: "bad", text: "Set your X handle in Studio or create a plan first." });
-    setSyncing(true);
-    setSyncMsg(null);
+  const [savedRange, setRange] = useLocalSetting<RangeId>("measureRange", "30d");
+  const rangeId: RangeId = savedRange === "plan" && !planStarted ? "30d" : savedRange;
+  const range = useMemo(() => rangeFor(rangeId, now, plan?.start_date), [rangeId, now, plan]);
+  const rangeLabel = rangeId === "plan" ? "since plan start" : "last " + range.days + " days";
+
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string; ideas?: boolean } | null>(null);
+  const [editing, setEditing] = useState<PublishedPost | "new" | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const all = useMemo(() => resolvePosts(posts.rows, drafts.rows), [posts.rows, drafts.rows]);
+  const ranged = useMemo(() => inRange(all, range), [all, range]);
+  const median = useMemo(() => medianViews(all), [all]);
+  const links = useMemo(() => v2Links(all, now), [all, now]);
+  const kpis = useMemo(() => computeKpis({ posts: all, daily: daily.rows, plan, range, rangeId, now }), [all, daily.rows, plan, range, rangeId, now]);
+  const winners = useMemo(() => topPosts(all, range), [all, range]);
+  const findings = useMemo(() => takeaways({ posts: all, drafts: drafts.rows, ideas, slots: slots.rows, plan, now }), [all, drafts.rows, ideas, slots.rows, plan, now]);
+
+  const run = async (work: () => Promise<unknown>) => {
+    setMsg(null);
     try {
-      const res = await grokRefreshMetrics(handle);
-      let added = 0;
-      let updated = 0;
-      for (const p of res.posts) {
-        const id = p.url.match(/status\/(\d+)/)?.[1] ?? null;
-        const published = p.published_at && !Number.isNaN(new Date(p.published_at).getTime()) ? new Date(p.published_at).toISOString() : null;
-        const existing = posts.rows.find((x) => (id && x.x_post_id === id) || (!id && p.body && x.body === p.body));
-        const metrics = { views: p.views, likes: p.likes, replies: p.replies, reposts: p.reposts, bookmarks: p.bookmarks };
-        if (existing) {
-          await posts.save({ id: existing.id, ...metrics, ...(id && !existing.x_post_id ? { x_post_id: id } : {}) });
-          updated++;
-        } else {
-          await posts.save({ body: p.body, x_post_id: id, published_at: published ?? new Date().toISOString(), ...metrics, is_v2_candidate: 0 });
-          added++;
-        }
-      }
-      if (res.followers !== null) {
-        const today = localDay();
-        const row = daily.rows.find((d) => d.day === today);
-        if (row) await daily.save({ id: row.id, followers: res.followers });
-        else await daily.save({ profile_id: 1, day: today, followers: res.followers, replies_sent: 0, originals_posted: 0 });
-      }
-      setSyncMsg({ tone: "ok", text: `Grok synced ${added} new and ${updated} existing posts${res.followers !== null ? `, followers ${res.followers.toLocaleString()}` : ""}. Numbers come from Live X Search, so double-check anything that looks off.` });
+      await work();
     } catch (e) {
-      setSyncMsg({ tone: "bad", text: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setSyncing(false);
+      setMsg({ tone: "bad", text: errorMessage(e) });
     }
   };
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [importMsg, setImportMsg] = useState<string | null>(null);
 
-  const [day, setDay] = useState(localDay());
-  const [followers, setFollowers] = useState("");
-  const [postBody, setPostBody] = useState("");
-  const [postDate, setPostDate] = useState("");
-  const [postViews, setPostViews] = useState("");
-  const [postLikes, setPostLikes] = useState("");
-
-  const median = useMemo(() => medianViews(posts.rows), [posts.rows]);
-  const v2 = useMemo(() => detectV2Candidates(posts.rows), [posts.rows]);
-  const series = useMemo(() => followerSeries(daily.rows), [daily.rows]);
-
-  const saveFollowers = async () => {
-    const n = Number(followers);
-    if (!followers || !Number.isFinite(n)) return;
-    const existing = daily.rows.find((d) => d.day === day);
-    if (existing) await daily.save({ id: existing.id, followers: n });
-    else await daily.save({ profile_id: 1, day, followers: n, replies_sent: 0, originals_posted: 0 });
-    setFollowers("");
-  };
-
-  const addPost = async () => {
-    if (!postBody.trim() && !postViews) return;
-    await posts.save({
-      body: postBody.trim(),
-      published_at: postDate ? new Date(postDate).toISOString() : new Date().toISOString(),
-      views: postViews ? Number(postViews) : null,
-      likes: postLikes ? Number(postLikes) : null,
-      is_v2_candidate: 0,
-    });
-    setPostBody("");
-    setPostViews("");
-    setPostLikes("");
-    setPostDate("");
-  };
-
-  const importCsv = async (file: File) => {
-    const text = await file.text();
-    const { posts: imported, skipped } = parseAnalyticsCsv(text);
+  /** Updates the posts already logged and adds the rest. Pillar, format and V2 links are never touched. */
+  const mergePosts = async (incoming: (IncomingPost & Metrics)[]) => {
+    const taken = new Set<number>();
     let added = 0;
-    let updated = 0;
-    for (const p of imported) {
-      const existing = posts.rows.find(
-        (x) => (p.x_post_id && x.x_post_id === p.x_post_id) || (!p.x_post_id && x.body === p.body && x.published_at === p.published_at),
-      );
-      if (existing) {
-        await posts.save({ id: existing.id, views: p.views, likes: p.likes, replies: p.replies, reposts: p.reposts, bookmarks: p.bookmarks });
-        updated++;
+    for (const p of incoming) {
+      const metrics: Metrics = { views: p.views, likes: p.likes, replies: p.replies, reposts: p.reposts, bookmarks: p.bookmarks };
+      const old = matchPost(posts.rows, p, taken);
+      if (old) {
+        taken.add(old.id);
+        // A number the source left out keeps the one already logged.
+        const known = Object.fromEntries(Object.entries(metrics).filter(([, v]) => v !== null && v !== undefined));
+        await posts.save({ id: old.id, ...known, ...(p.x_post_id && !old.x_post_id ? { x_post_id: p.x_post_id } : {}) });
       } else {
-        await posts.save({ ...p, is_v2_candidate: 0 });
+        await posts.save({ body: p.body, x_post_id: p.x_post_id, published_at: p.published_at ?? new Date().toISOString(), ...metrics, is_v2_candidate: 0 });
         added++;
       }
     }
-    setImportMsg("Imported " + added + " new posts, updated " + updated + (skipped ? ", skipped " + skipped + " rows without a date" : "") + ".");
+    return { added, updated: taken.size };
   };
 
-  const createV2 = async (p: PublishedPost) => {
-    const nowIso = new Date().toISOString();
-    const d = await upsertRow<Draft>("drafts", { body: p.body, angle: "v2", status: "draft", created_at: nowIso, updated_at: nowIso });
-    await posts.save({ id: p.id, is_v2_candidate: 1 });
-    sessionStorage.setItem("perch:studio-draft-id", String(d.id));
-    onOpenStudio();
+  const saveFollowers = async (day: string, followers: number) => {
+    const row = daily.rows.find((d) => d.day === day);
+    if (row) await daily.save({ id: row.id, followers });
+    else await daily.save({ profile_id: 1, day, followers, replies_sent: 0, originals_posted: 0 });
   };
+
+  const sync = () =>
+    run(async () => {
+      const handle = plan?.handle || profiles.rows[0]?.handle || "";
+      if (!handle) throw new Error("Set your X handle in Studio or create a plan first.");
+      setBusy(true);
+      try {
+        const res = await grokRefreshMetrics(handle);
+        const { added, updated } = await mergePosts(
+          res.posts.map((p) => {
+            const t = p.published_at ? new Date(p.published_at) : null;
+            return { ...p, x_post_id: p.url.match(/status\/(\d+)/)?.[1] ?? null, published_at: t && !Number.isNaN(t.getTime()) ? t.toISOString() : null };
+          }),
+        );
+        if (res.followers !== null) await saveFollowers(localDay(), res.followers);
+        setMsg({ tone: "ok", text: "Grok synced " + added + " new and " + updated + " existing posts" + (res.followers !== null ? ", followers " + fmtNum(res.followers) : "") + ". Numbers come from Live X Search, so double-check anything that looks off." });
+      } finally {
+        setBusy(false);
+      }
+    });
+
+  const importCsv = (file: File) =>
+    run(async () => {
+      const { posts: imported, skipped } = parseAnalyticsCsv(await file.text());
+      if (!imported.length) throw new Error("No posts found in " + file.name + ". Export the content CSV from X Analytics.");
+      const { added, updated } = await mergePosts(imported);
+      setMsg({ tone: "ok", text: "Imported " + added + " new posts, updated " + updated + (skipped ? ", skipped " + skipped + " rows without a date" : "") + "." });
+    });
+
+  const saveIdea = async (idea: IdeaInput) => {
+    const known = ideas.some((i) => i.title === idea.title && i.source === idea.source);
+    if (!known) await upsertIdea(idea);
+    setMsg({ tone: "ok", text: (known ? "Already in the Idea Bank: " : "Saved to the Idea Bank: ") + idea.title, ideas: true });
+  };
+
+  const repurpose = (p: PublishedPost, action: RepurposeAction) =>
+    run(async () => {
+      const multiple = median > 0 && p.views !== null ? p.views / median : null;
+      if (action === "v2") onOpenDraft(await draftV2(p));
+      else if (action === "rewrite") onOpenStudio(rewriteSeed(p, multiple));
+      else if (action === "split") onOpenStudio(splitSeed(p, multiple));
+      else if (action === "idea") await saveIdea(ideaFromPost(p));
+      else onOpenVisuals({ post_id: p.id, body: p.body, pillar: p.pillar ?? "", views: p.views, likes: p.likes, replies: p.replies, reposts: p.reposts, bookmarks: p.bookmarks, multiple });
+    });
+
+  const act = (t: Takeaway) => {
+    const a = t.action;
+    if (a.type === "v2") return repurpose(a.post, "v2");
+    if (a.type === "slots") return onOpenSlots({ weekday: a.weekday, time_hhmm: a.time_hhmm });
+    return run(async () => {
+      await saveIdea(a.idea);
+      onOpenIdeas();
+    });
+  };
+
+  const loadError = posts.error ?? daily.error ?? reviews.error;
 
   return (
-    <div className="space-y-4">
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <Card
-          title="Follower growth"
-          actions={
-            <button className="btn" disabled={syncing} onClick={() => void syncWithGrok()}>
-              <Sparkles size={14} /> {syncing ? "Syncing…" : "Sync Recent Posts with Grok"}
-            </button>
-          }
-        >
-          {syncMsg && <div className="mb-2"><Notice tone={syncMsg.tone}>{syncMsg.text}</Notice></div>}
-          <FollowerChart points={series} target={target} />
-          {plan && (
-            <p className="muted mt-1 text-[12px]">
-              <span style={{ color: "var(--accent)" }}>━</span> Actual · <span style={{ color: "var(--warn)" }}>┄</span> Target curve for {plan.name} ({plan.start_followers.toLocaleString()} → {plan.target_followers.toLocaleString()} over {plan.target_days} days)
-            </p>
-          )}
-        </Card>
-        <div className="space-y-4">
-          <Card title="Snapshot">
-            <dl className="grid grid-cols-2 gap-3 text-[13px]">
-              <div><dt className="muted">Followers</dt><dd className="text-2xl font-semibold tabular-nums">{fmtNum(series.at(-1)?.followers)}</dd></div>
-              <div><dt className="muted">Change logged</dt><dd className="text-2xl font-semibold tabular-nums">{followerChange(series) > 0 ? "+" : ""}{followerChange(series)}</dd></div>
-              <div><dt className="muted">Median views</dt><dd className="text-2xl font-semibold tabular-nums">{fmtNum(median)}</dd></div>
-              <div><dt className="muted">Posts logged</dt><dd className="text-2xl font-semibold tabular-nums">{posts.rows.length}</dd></div>
-            </dl>
-          </Card>
-          <Card title="Log followers">
-            <div className="flex flex-wrap gap-2">
-              <input className="input w-40" type="date" value={day} onChange={(e) => setDay(e.target.value)} />
-              <input className="input w-28" type="number" placeholder="Followers" value={followers} onChange={(e) => setFollowers(e.target.value)} />
-              <button className="btn btn-primary" onClick={() => void saveFollowers()}><Plus size={14} /> Save</button>
-            </div>
-          </Card>
-        </div>
-      </div>
-
-      <Card
-        title="5x-Median V2 Rule"
-        actions={<span className="muted text-[12px]">Threshold: {fmtNum(median * 5)} views (5 × median)</span>}
-      >
-        {v2.length === 0 ? (
-          <Empty>No post has reached 5x your median views yet.</Empty>
-        ) : (
-          <ul className="space-y-2">
-            {v2.map(({ post, multiple }) => (
-              <li key={post.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3" style={{ borderColor: "var(--accent)" }}>
-                <div className="min-w-0 flex-1">
-                  <span className="chip chip-active">{multiple.toFixed(1)}x median</span>
-                  <p className="mt-1 whitespace-pre-wrap text-[13px]">{post.body || "(no text)"}</p>
-                </div>
-                <button className="btn btn-primary" onClick={() => void createV2(post)}>
-                  <Wand2 size={14} /> Create Same-Day V2
-                </button>
-              </li>
+    <div className="sc-page ms-page">
+      <header className="studio-topbar" data-tauri-drag-region>
+        <div className="studio-topbar-left">
+          <h1 className="studio-topbar-title">
+            <span className="muted tabular-nums">05</span> Measure
+            <span className="sc-crumb"><span className="sc-slash">/</span> Performance &amp; Learning</span>
+          </h1>
+          <div className="seg" role="group" aria-label="Date range">
+            {RANGES.map((r) => (
+              <button key={r.id} aria-pressed={rangeId === r.id} disabled={r.id === "plan" && !planStarted} title={r.id === "plan" ? (planStarted ? "Since " + plan?.start_date : "Needs a plan that has started") : undefined} className={"seg-btn " + (rangeId === r.id ? "seg-btn-active" : "")} onClick={() => setRange(r.id)}>{r.label}</button>
             ))}
-          </ul>
-        )}
-      </Card>
-
-      <Card
-        title="Post performance log"
-        actions={
-          <>
-            <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void importCsv(f); e.target.value = ""; }} />
-            <button className="btn" onClick={() => fileRef.current?.click()}>Import X analytics CSV</button>
-          </>
-        }
-      >
-        {importMsg && <div className="mb-3"><Notice tone="ok">{importMsg}</Notice></div>}
-        <div className="mb-3 grid gap-2 md:grid-cols-[minmax(0,1fr)_200px_110px_110px_auto]">
-          <input className="input" placeholder="Post text" value={postBody} onChange={(e) => setPostBody(e.target.value)} />
-          <input className="input" type="datetime-local" value={postDate} onChange={(e) => setPostDate(e.target.value)} />
-          <input className="input" type="number" placeholder="Views" value={postViews} onChange={(e) => setPostViews(e.target.value)} />
-          <input className="input" type="number" placeholder="Likes" value={postLikes} onChange={(e) => setPostLikes(e.target.value)} />
-          <button className="btn btn-primary" onClick={() => void addPost()}><Plus size={14} /> Add</button>
-        </div>
-        {posts.rows.length === 0 ? (
-          <Empty>No posts logged yet. Mark drafts published in Rhythm, add posts manually, or import a CSV.</Empty>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-[13px]">
-              <thead className="muted">
-                <tr>
-                  <th className="py-1 pr-3 font-medium">Published</th>
-                  <th className="py-1 pr-3 font-medium">Post</th>
-                  <th className="py-1 pr-3 text-right font-medium">Views</th>
-                  <th className="py-1 pr-3 text-right font-medium">Likes</th>
-                  <th className="py-1 pr-3 text-right font-medium">Replies</th>
-                  <th className="py-1 pr-3 text-right font-medium">× median</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {posts.rows.slice().sort((a, b) => b.published_at.localeCompare(a.published_at)).map((p) => (
-                  <tr key={p.id} className="border-t align-top" style={{ borderColor: "var(--border)" }}>
-                    <td className="py-2 pr-3 whitespace-nowrap">{fmtDate(p.published_at)}</td>
-                    <td className="py-2 pr-3">
-                      <input className="input" defaultValue={p.body} onBlur={(e) => e.target.value !== p.body && void posts.save({ id: p.id, body: e.target.value })} />
-                    </td>
-                    <td className="py-2 pr-3 text-right">
-                      <input className="input w-24 text-right" type="number" defaultValue={p.views ?? ""} onBlur={(e) => { const v = e.target.value === "" ? null : Number(e.target.value); if (v !== p.views) void posts.save({ id: p.id, views: v }); }} />
-                    </td>
-                    <td className="py-2 pr-3 text-right tabular-nums">{fmtNum(p.likes)}</td>
-                    <td className="py-2 pr-3 text-right tabular-nums">{fmtNum(p.replies)}</td>
-                    <td className="py-2 pr-3 text-right tabular-nums">{median > 0 && p.views !== null ? (p.views / median).toFixed(1) + "x" : "—"}</td>
-                    <td className="py-2 text-right">
-                      <button className="btn btn-danger" aria-label="Delete post" onClick={() => void posts.remove(p.id)}><Trash2 size={14} /></button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
           </div>
-        )}
-      </Card>
+        </div>
+        <div className="studio-topbar-right">
+          <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void importCsv(f); e.target.value = ""; }} />
+          <button className="btn" onClick={() => fileRef.current?.click()} title="Import the content CSV from X Analytics"><Upload size={14} /> <span>Import<span className="sc-wide"> CSV</span></span></button>
+          <button className="btn" onClick={() => setEditing("new")}><Plus size={14} /> <span>Log<span className="sc-wide"> post</span></span></button>
+          <button className="btn btn-primary" disabled={busy} onClick={() => void sync()}><Sparkles size={14} /> {busy ? "Syncing…" : <span>Sync<span className="sc-wide"> with Grok</span></span>}</button>
+        </div>
+      </header>
 
-      <SundayReview posts={posts.rows} reviews={reviews} median={median} />
+      <div className="sc-scroll">
+        {loadError && <Notice tone="bad">{loadError}</Notice>}
+        {msg && (
+          <Notice tone={msg.tone}>
+            {msg.text} {msg.ideas && <button className="rh-link" onClick={onOpenIdeas}>Open Idea Bank</button>}
+          </Notice>
+        )}
+        <KpiStrip k={kpis} range={range} rangeId={rangeId} />
+
+        <Takeaways items={findings} hasPosts={all.length > 0} v2Started={(p) => openV2(p, drafts.rows) !== undefined} onAct={(t) => void act(t)} />
+
+        <div className="ms-two">
+          <Growth daily={daily.rows} plan={plan} range={range} rangeId={rangeId} now={now} onSave={(day, n) => run(() => saveFollowers(day, n))} />
+          <section className="panel ms-section" aria-label="Top posts">
+            <SectionHead icon={<Trophy size={14} />} title="Top posts" note={median > 0 ? "V2 line: " + fmtNum(Math.round(median * V2_MULTIPLIER)) + " views (" + V2_MULTIPLIER + "× median)" : rangeLabel} />
+            {winners.length === 0 ? (
+              <Empty>No posts with views in this range.</Empty>
+            ) : (
+              <ul className="ms-winners">
+                {winners.map(({ post, multiple, v2Candidate }) => (
+                  <li key={post.id} className={v2Candidate ? "ms-winner-hot" : ""}>
+                    <p className="ms-winner-text">{post.body || "Post without text"}</p>
+                    <div className="ms-winner-meta">
+                      <strong>{fmtNum(post.views)} views</strong>
+                      {multiple !== null && <span className={"sc-badge plan-tone-" + (v2Candidate ? "emerald" : multiple >= 1 ? "cyan" : "slate")}>{multiple.toFixed(1)}× median</span>}
+                      <V2Badge link={links.get(post.id)} />
+                      {post.pillar && <PillarTag name={post.pillar} pillars={pillars} />}
+                      <span className="muted">{post.format ? formatLabel(post.format) + ", " : ""}{fmtDate(post.published_at)}</span>
+                    </div>
+                    <div className="ms-winner-actions">
+                      <button className={"studio-mini-btn " + (v2Candidate ? "ms-go" : "")} onClick={() => void repurpose(post, "v2")}><Wand2 size={12} /> {openV2(post, drafts.rows) ? "Open V2 draft" : "Draft V2"}</button>
+                      <RepurposeMenu label="More ways" skip="v2" onPick={(a) => void repurpose(post, a)} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+
+        <Breakdowns posts={ranged} pillars={pillars} rangeLabel={rangeLabel} />
+        <BestTimes posts={all} />
+        <SundayReview posts={all} reviews={reviews} median={median} links={links} />
+        <PostLog posts={all} range={range} rangeLabel={rangeLabel} pillars={pillars} median={median} links={links} save={(row) => run(() => posts.save({ ...row }))} remove={(id) => run(() => posts.remove(id))} onEdit={setEditing} onRepurpose={(p, a) => void repurpose(p, a)} />
+      </div>
+      {editing && <PostDialog post={editing === "new" ? null : editing} posts={all} pillars={pillars} save={(row) => posts.save({ ...row })} onClose={() => setEditing(null)} />}
     </div>
   );
 }
 
-function FollowerChart({ points, target = [] }: { points: { day: string; followers: number }[]; target?: { day: string; followers: number }[] }) {
-  if (points.length === 0 && target.length === 0) return <Empty>Log follower counts to see your growth curve.</Empty>;
-  const W = 640;
-  const H = 220;
-  const pad = 44;
-  const t = (day: string) => new Date(day + "T00:00:00").getTime();
-  const allDays = [...points.map((p) => p.day), ...target.map((p) => p.day)].map(t).filter((n) => !Number.isNaN(n));
-  const minT = Math.min(...allDays);
-  const maxT = Math.max(...allDays);
-  const x = (day: string) => {
-    if (maxT === minT) return W / 2;
-    return pad + ((t(day) - minT) / (maxT - minT)) * (W - 2 * pad);
-  };
-  const values = [...points.map((p) => p.followers), ...target.map((p) => p.followers)];
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const span = Math.max(1, max - min);
-  const y = (f: number) => H - pad - ((f - min) / span) * (H - 2 * pad);
-  const line = (pts: { day: string; followers: number }[]) => pts.map((p, i) => (i ? "L" : "M") + x(p.day).toFixed(1) + " " + y(p.followers).toFixed(1)).join(" ");
-  const labelDays = target.length ? [target[0], target[target.length - 1]] : points.length ? [points[0], points[points.length - 1]] : [];
+// ---------- KPI strip ----------
+
+const signed = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "") + fmtNum(Math.abs(n));
+const shortDay = (day: string) => new Date(day + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
+function Delta({ value, text }: { value: number | null; text: string }) {
+  if (value === null) return null;
+  return <span className={"ms-delta plan-tone-" + (value > 0 ? "emerald" : value < 0 ? "amber" : "slate")}>{text}</span>;
+}
+
+function Kpi({ tone, icon, label, info, value, children }: { tone: string; icon: ReactNode; label: string; info?: string; value: ReactNode; children: ReactNode }) {
   return (
-    <svg viewBox={"0 0 " + W + " " + H} className="w-full" role="img" aria-label="Follower growth curve">
-      <line x1={pad} x2={W - pad} y1={H - pad} y2={H - pad} stroke="var(--border)" />
-      <text x={4} y={pad} fontSize={11} fill="var(--muted)">{max.toLocaleString()}</text>
-      <text x={4} y={H - pad} fontSize={11} fill="var(--muted)">{min.toLocaleString()}</text>
-      {target.length > 1 && <path d={line(target)} fill="none" stroke="var(--warn)" strokeWidth={2} strokeDasharray="6 5" />}
-      {points.length > 0 && <path d={line(points)} fill="none" stroke="var(--accent)" strokeWidth={2.5} />}
-      {points.map((p) => (
-        <circle key={p.day} cx={x(p.day)} cy={y(p.followers)} r={4} fill="var(--accent)" />
-      ))}
-      {labelDays.map((p, i) => (
-        <text key={p.day + i} x={x(p.day)} y={H - pad + 16} fontSize={10} textAnchor={i === 0 ? "start" : "end"} fill="var(--muted)">{p.day.slice(5)}</text>
-      ))}
-    </svg>
+    <div className={"plan-kpi plan-tone-" + tone}>
+      <div className="plan-kpi-head">
+        <span className="plan-kpi-label">
+          {label}
+          {info && <button type="button" className="ms-info" aria-label={label + ": " + info}><Info size={12} /><span className="ms-tip" role="tooltip">{info}</span></button>}
+        </span>
+        <span className="plan-kpi-icon">{icon}</span>
+      </div>
+      <div className="plan-kpi-value">{value}</div>
+      <div className="plan-kpi-sub">{children}</div>
+    </div>
   );
 }
 
-function SundayReview({ posts, reviews, median }: { posts: PublishedPost[]; reviews: ReturnType<typeof useRows<BatchReview>>; median: number }) {
-  const week = weekStart();
-  const weekPosts = useMemo(() => {
-    const start = new Date(week + "T00:00:00").getTime();
-    return posts.filter((p) => new Date(p.published_at).getTime() >= start).sort((a, b) => b.published_at.localeCompare(a.published_at));
-  }, [posts, week]);
-  const verdictOf = (id: number) => reviews.rows.find((r) => r.week_start === week && r.post_id === id);
-
-  const tag = async (postId: number, verdict: Verdict) => {
-    const existing = verdictOf(postId);
-    await reviews.save({ ...(existing ? { id: existing.id } : {}), profile_id: 1, week_start: week, post_id: postId, verdict, note: existing?.note ?? null, created_at: new Date().toISOString() });
-  };
-  const note = async (postId: number, text: string) => {
-    const existing = verdictOf(postId);
-    if (!existing) return;
-    await reviews.save({ id: existing.id, note: text });
-  };
-
-  const exportMd = () => downloadText("perch-review-" + week + ".md", buildReviewMarkdown(week, weekPosts, reviews.rows, median), "text/markdown");
-
+function KpiStrip({ k, range, rangeId }: { k: Kpis; range: Range; rangeId: RangeId }) {
+  const before = "vs " + (rangeId === "plan" ? "the " + range.days + " days before" : "prior " + range.days + " days");
+  const pct = k.medianDelta === null ? null : Math.round(k.medianDelta * 100);
+  const points = k.engagementDelta === null ? null : Math.round(k.engagementDelta * 1000) / 10;
+  const behind = k.vsTarget !== null && k.vsTarget < 0;
   return (
-    <Card
-      title={"Sunday Batch Review · week of " + week}
-      actions={<button className="btn" onClick={exportMd}><Download size={14} /> Export Markdown</button>}
-    >
-      {weekPosts.length === 0 ? (
-        <Empty>No posts logged this week yet.</Empty>
+    <div className="ms-kpis">
+      <Kpi tone="cyan" icon={<Users size={14} />} label="Followers" value={fmtNum(k.followers)}>
+        {k.followers === null ? "Log your count below" : k.followerChange === null ? "Log a second count to see the change" : <><Delta value={k.followerChange} text={signed(k.followerChange)} /> since {shortDay(k.followersSince ?? "")}</>}
+      </Kpi>
+      <Kpi tone={k.vsTarget === null ? "slate" : behind ? "amber" : "emerald"} icon={<Target size={14} />} label="Net change vs target" info="Your followers minus where the plan's straight line from start to target puts you today." value={k.vsTarget === null ? "—" : <span className="ms-tone">{signed(k.vsTarget)}</span>}>
+        {k.targetToday === null ? "Needs an active plan and a follower count" : (behind ? "Behind" : k.vsTarget === 0 ? "Exactly on" : "Ahead of") + " today's target of " + fmtNum(k.targetToday)}
+      </Kpi>
+      <Kpi tone="violet" icon={<Eye size={14} />} label="Median views" value={fmtNum(k.medianViews === null ? null : Math.round(k.medianViews))}>
+        {k.medianViews === null ? "No posts with views yet" : pct === null ? "No earlier posts to compare" : <><Delta value={pct} text={signed(pct) + "%"} /> {before}</>}
+      </Kpi>
+      <Kpi tone={k.postsPlanned !== null && k.posts < k.postsPlanned ? "amber" : "indigo"} icon={<PenLine size={14} />} label="Posts" value={<>{fmtNum(k.posts)}{k.postsPlanned !== null && <span className="plan-kpi-unit"> / {fmtNum(k.postsPlanned)} planned</span>}</>}>
+        {k.postsDelta === null ? (k.posts ? "No earlier posts to compare" : "None logged yet") : <><Delta value={k.postsDelta} text={k.postsDelta === 0 ? "Same" : signed(k.postsDelta)} /> {k.postsDelta === 0 ? before.replace("vs", "as") : before}</>}
+      </Kpi>
+      <Kpi tone="emerald" icon={<MessagesSquare size={14} />} label="Engagement rate" info="Likes, replies, reposts and bookmarks added up, divided by views. Posts without views are left out." value={k.engagement.rate === null ? "—" : (k.engagement.rate * 100).toFixed(1) + "%"}>
+        {points === null ? (k.engagement.rate === null ? "Needs views and engagement numbers" : fmtNum(k.engagement.interactions) + " on " + fmtNum(k.engagement.views) + " views") : <><Delta value={points} text={signed(points) + " pts"} /> {before}</>}
+      </Kpi>
+    </div>
+  );
+}
+
+// ---------- Takeaways ----------
+
+function Takeaways({ items, hasPosts, v2Started, onAct }: { items: Takeaway[]; hasPosts: boolean; v2Started: (p: PublishedPost) => boolean; onAct: (t: Takeaway) => void }) {
+  const label = (t: Takeaway) => (t.action.type === "v2" ? (v2Started(t.action.post) ? "Open V2 draft" : "Draft V2 in Studio") : t.action.type === "idea" ? "Add to Idea Bank" : "Adjust slots in Rhythm");
+  const icon = { v2: <Wand2 size={13} />, idea: <Lightbulb size={13} />, slots: <CalendarClock size={13} /> };
+  return (
+    <section aria-label="Takeaways" className="ms-takeaways-wrap">
+      <SectionHead icon={<Lightbulb size={14} />} title="Takeaways" note="From your posts and plan, last 7 to 30 days" />
+      {items.length === 0 ? (
+        <div className="panel"><Empty>{hasPosts ? "Nothing stands out right now. Keep the numbers up to date and check back after a few more posts." : "Sync, import or log a few posts, and the findings show up here."}</Empty></div>
       ) : (
-        <ul className="space-y-2">
-          {weekPosts.map((p) => {
-            const r = verdictOf(p.id);
-            return (
-              <li key={p.id} className="rounded-lg border p-3" style={{ borderColor: "var(--border)" }}>
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <p className="min-w-0 flex-1 whitespace-pre-wrap text-[13px]">{p.body || "(no text)"} <span className="muted">· {fmtNum(p.views)} views</span></p>
-                  <div className="flex gap-1">
-                    {(["repeat", "fix", "stop"] as Verdict[]).map((v) => (
-                      <button key={v} className={"chip " + (r?.verdict === v ? "chip-active" : "")} onClick={() => void tag(p.id, v)}>
-                        {v[0].toUpperCase() + v.slice(1)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                {r && <input className="input mt-2" placeholder="Note (optional)" defaultValue={r.note ?? ""} onBlur={(e) => void note(p.id, e.target.value)} />}
-              </li>
-            );
-          })}
-        </ul>
+        <div className="ms-takeaways">
+          {items.map((t) => (
+            <article key={t.id} className={"panel ms-takeaway plan-tone-" + t.tone}>
+              <h3>{t.title}</h3>
+              <p>{t.detail}</p>
+              <button className="btn" onClick={() => onAct(t)}>{icon[t.action.type]} {label(t)}</button>
+            </article>
+          ))}
+        </div>
       )}
-    </Card>
+    </section>
+  );
+}
+
+// ---------- Follower growth ----------
+
+function Growth({ daily, plan, range, rangeId, now, onSave }: { daily: DailyMetric[]; plan: GrowthPlan | null; range: Range; rangeId: RangeId; now: number; onSave: (day: string, followers: number) => Promise<void> }) {
+  const [day, setDay] = useState(() => localDay());
+  const [count, setCount] = useState("");
+  const from = localDay(new Date(range.start));
+  const to = rangeId === "plan" ? "9999" : localDay(new Date(now));
+  const inside = (p: { day: string }) => p.day >= from && p.day <= to;
+  const points = followerSeries(daily).filter(inside);
+  const target = plan ? targetCurve(plan).filter(inside) : [];
+  return (
+    <section className="panel ms-section" aria-label="Follower growth">
+      <SectionHead icon={<TrendingUp size={14} />} title="Follower growth">
+        <span className="rh-legend">
+          <span className="plan-tone-indigo"><span className="sc-dot" /> Actual</span>
+          {target.length > 1 && <span className="plan-tone-amber"><span className="ms-dash" /> Plan target</span>}
+        </span>
+      </SectionHead>
+      <FollowerChart points={points} target={target} />
+      <form className="ms-followers" onSubmit={(e) => { e.preventDefault(); const n = Number(count); if (count && Number.isFinite(n) && n >= 0) void onSave(day, Math.round(n)).then(() => setCount("")); }}>
+        <span className="muted">Log followers</span>
+        <input className="input" type="date" aria-label="Day" value={day} onChange={(e) => setDay(e.target.value)} />
+        <input className="input" type="number" min={0} aria-label="Followers" placeholder="Followers" value={count} onChange={(e) => setCount(e.target.value)} />
+        <button className="btn" disabled={!count || !day}>Save</button>
+      </form>
+    </section>
+  );
+}
+
+type Point = { day: string; followers: number };
+
+function FollowerChart({ points, target }: { points: Point[]; target: Point[] }) {
+  if (!points.length && target.length < 2) return <Empty>Log follower counts to see your growth curve.</Empty>;
+  const [W, H, left, right, top, bottom] = [640, 250, 52, 14, 14, 26];
+  const t = (d: string) => new Date(d + "T00:00:00").getTime();
+  const every = [...points, ...target];
+  const minT = Math.min(...every.map((p) => t(p.day)));
+  const maxT = Math.max(...every.map((p) => t(p.day)));
+  const lo = Math.min(...every.map((p) => p.followers));
+  const hi = Math.max(...every.map((p) => p.followers));
+  const pad = Math.max(1, (hi - lo) * 0.06);
+  const [min, max] = [Math.max(0, lo - pad), hi + pad];
+  const x = (d: string) => (maxT === minT ? (left + W - right) / 2 : left + ((t(d) - minT) / (maxT - minT)) * (W - left - right));
+  const y = (f: number) => H - bottom - ((f - min) / (max - min)) * (H - top - bottom);
+  const line = (pts: Point[]) => pts.map((p, i) => (i ? "L" : "M") + x(p.day).toFixed(1) + " " + y(p.followers).toFixed(1)).join(" ");
+  const ticks = [0, 1, 2, 3].map((i) => min + ((max - min) * i) / 3);
+  const label = (n: number) => (max - min > 20_000 ? Math.round(n / 1000) + "K" : fmtNum(Math.round(n)));
+  const days = target.length > 1 ? [target[0].day, target[Math.floor(target.length / 2)].day, target[target.length - 1].day] : [...new Set([points[0].day, points[points.length - 1].day])];
+  const last = points.at(-1);
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} className="ms-chart" role="img" aria-label={"Follower growth" + (last ? ", latest " + fmtNum(last.followers) + " on " + shortDay(last.day) : "")}>
+      <defs>
+        <linearGradient id="ms-area" x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" stopColor="var(--plan-indigo)" stopOpacity="0.28" />
+          <stop offset="1" stopColor="var(--plan-indigo)" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {ticks.map((v) => (
+        <g key={v}>
+          <line x1={left} x2={W - right} y1={y(v)} y2={y(v)} stroke="var(--border)" />
+          <text x={left - 8} y={y(v) + 3.5} fontSize={10.5} textAnchor="end" fill="var(--muted)">{label(v)}</text>
+        </g>
+      ))}
+      {days.map((d, i) => (
+        <text key={d} x={x(d)} y={H - 8} fontSize={10.5} textAnchor={days.length === 1 ? "middle" : i === 0 ? "start" : i === days.length - 1 ? "end" : "middle"} fill="var(--muted)">{shortDay(d)}</text>
+      ))}
+      {points.length > 1 && <path d={line(points) + " L" + x(points[points.length - 1].day).toFixed(1) + " " + (H - bottom) + " L" + x(points[0].day).toFixed(1) + " " + (H - bottom) + " Z"} fill="url(#ms-area)" />}
+      {target.length > 1 && <path d={line(target)} fill="none" stroke="var(--plan-amber)" strokeWidth={1.75} strokeDasharray="5 5" />}
+      {points.length > 1 && <path d={line(points)} fill="none" stroke="var(--plan-indigo)" strokeWidth={2.5} strokeLinejoin="round" />}
+      {points.map((p) => (
+        <circle key={p.day} cx={x(p.day)} cy={y(p.followers)} r={p === last ? 4.5 : 3} fill="var(--plan-indigo)">
+          <title>{shortDay(p.day) + ": " + fmtNum(p.followers)}</title>
+        </circle>
+      ))}
+    </svg>
   );
 }

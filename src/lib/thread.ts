@@ -42,6 +42,12 @@ export function flattenThread(text: string): FlattenResult {
   return { text: parts.join("\n\n"), parts: parts.length };
 }
 
+/** Numbered thread markers (1/, 2/, 🧵). Blank-line paragraphs alone are normal standalone rhythm. */
+export function numberedThread(text: string): boolean {
+  const markers = text.split("\n").filter((l) => /^\s*(?:\(?\d{1,2}\s*\/|\d{1,2}[.)]\s)/.test(l)).length;
+  return markers >= 2 || /🧵/u.test(text);
+}
+
 export function looksLikeThread(text: string): boolean {
   return splitThread(text).length > 1 || /🧵/u.test(text) || /^\s*\(?1\s*\//.test(text);
 }

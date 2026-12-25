@@ -5,6 +5,7 @@ mod grok;
 pub mod ideas;
 pub mod plans;
 pub mod cli;
+pub mod reviews;
 pub mod rhythm;
 mod secrets;
 

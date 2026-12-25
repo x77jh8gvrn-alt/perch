@@ -21,6 +21,9 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("published_posts", "pillar", "TEXT NOT NULL DEFAULT ''"),
     ("published_posts", "parent_post_id", "TEXT"),
     ("published_posts", "visual_path", "TEXT"),
+    // v0.9: text, image, quote or thread. Empty when nobody has said which.
+    ("drafts", "format", "TEXT NOT NULL DEFAULT ''"),
+    ("published_posts", "format", "TEXT NOT NULL DEFAULT ''"),
     // v0.7: what Grok said about a scouted post, kept with the post.
     ("scout_items", "why", "TEXT NOT NULL DEFAULT ''"),
     ("scout_items", "quote_angle", "TEXT NOT NULL DEFAULT ''"),
@@ -41,7 +44,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
         &[
             "profile_id", "idea_id", "angle", "body", "hook_options", "preflight_score", "preflight_flags",
             "planned_at", "status", "visual_path", "source_url", "created_at", "updated_at", "channel", "pillar",
-            "parent_post_id",
+            "parent_post_id", "format",
         ],
     ),
     (
@@ -49,6 +52,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
         &[
             "profile_id", "draft_id", "x_post_id", "body", "published_at", "views", "likes", "replies",
             "reposts", "bookmarks", "is_v2_candidate", "channel", "pillar", "parent_post_id", "visual_path",
+            "format",
         ],
     ),
     ("daily_metrics", &["profile_id", "day", "followers", "replies_sent", "originals_posted"]),
@@ -480,6 +484,30 @@ mod tests {
             assert_eq!(out[table].as_array().unwrap().len(), 1, "{table}");
         }
         assert_eq!(out["streak_pauses"], json!([]));
+    }
+
+    #[test]
+    fn v08_database_gains_format_and_keeps_posts_and_reviews() {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in [MIGRATION, MIGRATION_PLANS, MIGRATION_IDEAS, MIGRATION_RHYTHM] {
+            conn.execute_batch(sql).unwrap();
+        }
+        for (table, column, definition) in ADDED_COLUMNS.iter().filter(|(_, c, _)| *c != "format") {
+            add_column_if_missing(&conn, table, column, definition).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO profiles (id, created_at) VALUES (1, 'x');
+             INSERT INTO published_posts (id, body, published_at, views, pillar, parent_post_id) VALUES (9, 'v2', '2026-12-01T10:00:00Z', 1200, 'Build', '4');
+             INSERT INTO batch_reviews (id, week_start, post_id, verdict, note, created_at) VALUES (2, '2026-11-30', 9, 'repeat', 'why', 'x');",
+        )
+        .unwrap();
+        init(&conn).unwrap();
+        init(&conn).unwrap();
+        let p = get(&conn, "published_posts", 9).unwrap().unwrap();
+        assert_eq!((p["views"].as_i64(), p["pillar"].as_str(), p["parent_post_id"].as_str(), p["format"].as_str()), (Some(1200), Some("Build"), Some("4"), Some("")));
+        assert_eq!(get(&conn, "batch_reviews", 2).unwrap().unwrap()["note"], "why");
+        let saved = upsert(&conn, "published_posts", &obj(json!({"id": 9, "format": "image"}))).unwrap();
+        assert_eq!((saved["format"].as_str(), saved["body"].as_str()), (Some("image"), Some("v2")));
     }
 
     #[test]

@@ -190,9 +190,15 @@ export function PauseDialog({ days, onPause, onClose }: { days: number; onPause:
   );
 }
 
-export function SlotManager({ slots, pillars, adding, onClose }: { slots: PostingSlot[]; pillars: Pillar[]; adding: boolean; onClose: () => void }) {
-  const [days, setDays] = useState<number[]>([]);
-  const [time, setTime] = useState("09:00");
+/** Day and time filled in when another tab opens the slot manager. */
+export interface SlotSeed {
+  weekday?: number;
+  time_hhmm?: string;
+}
+
+export function SlotManager({ slots, pillars, adding, initial, onClose }: { slots: PostingSlot[]; pillars: Pillar[]; adding: boolean; initial?: SlotSeed | null; onClose: () => void }) {
+  const [days, setDays] = useState<number[]>(initial?.weekday === undefined ? [] : [initial.weekday]);
+  const [time, setTime] = useState(initial?.time_hhmm ?? "09:00");
   const [label, setLabel] = useState("");
   const [pillar, setPillar] = useState("");
   const [error, setError] = useState<string | null>(null);

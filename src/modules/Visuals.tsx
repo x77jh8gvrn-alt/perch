@@ -35,9 +35,11 @@ import {
   STORAGE_KEY,
   TEMPLATES,
   TITLE_MAX,
+  VISUAL_SEED_KEY,
   aspectSize,
   autoFitLocal,
   defaultDoc,
+  docFromPost,
   draftBodyFor,
   examplesFor,
   getPreset,
@@ -51,6 +53,7 @@ import {
   type TemplateId,
   type Texture,
   type VisualDoc,
+  type VisualSeed,
 } from "../lib/visualsModel";
 import { canvasToBlob, renderVisual } from "../lib/visualsRender";
 
@@ -239,10 +242,38 @@ function PresetGrid({ value, onChange, cols = 3 }: { value: PresetId; onChange: 
   );
 }
 
+/** The card that was open before a post filled this one. Kept until you restore or dismiss it. */
+const BEFORE_KEY = STORAGE_KEY + ":before-post";
+
+function takeVisualSeed(): VisualSeed | null {
+  const raw = sessionStorage.getItem(VISUAL_SEED_KEY);
+  if (!raw) return null;
+  sessionStorage.removeItem(VISUAL_SEED_KEY);
+  try {
+    return JSON.parse(raw) as VisualSeed;
+  } catch {
+    return null;
+  }
+}
+
 export function Visuals() {
   const profiles = useRows<Profile>("profiles");
   const drafts = useRows<Draft>("drafts");
-  const [doc, setDoc] = useState<VisualDoc>(loadDoc);
+  // A post sent from Measure fills the card.
+  const [seed, setSeed] = useState<VisualSeed | null>(takeVisualSeed);
+  const [doc, setDoc] = useState<VisualDoc>(() => (seed ? docFromPost(seed, loadDoc()) : loadDoc()));
+  const [canRestore, setCanRestore] = useState(() => {
+    if (seed && !localStorage.getItem(BEFORE_KEY)) localStorage.setItem(BEFORE_KEY, JSON.stringify(loadDoc()));
+    return localStorage.getItem(BEFORE_KEY) !== null;
+  });
+  const closeRestore = (restore: boolean) => {
+    if (restore) {
+      setDoc(reviveDoc(JSON.parse(localStorage.getItem(BEFORE_KEY) ?? "null")));
+      setSeed(null);
+    }
+    localStorage.removeItem(BEFORE_KEY);
+    setCanRestore(false);
+  };
   const [tab, setTab] = useState<Tab>("content");
   const [draftId, setDraftId] = useState<string>("");
   const [promptText, setPromptText] = useState("");
@@ -366,6 +397,7 @@ export function Visuals() {
           status: "draft",
           angle: "visual:" + doc.template,
           visual_path: marker,
+          ...(seed ? { pillar: seed.pillar, parent_post_id: String(seed.post_id) } : {}),
           created_at: nowIso,
           updated_at: nowIso,
         });
@@ -375,7 +407,7 @@ export function Visuals() {
     } catch (e) {
       showToast(e instanceof Error ? e.message : String(e), "bad");
     }
-  }, [doc, draftId, drafts, showToast]);
+  }, [doc, draftId, drafts, seed, showToast]);
 
   // ⌘E export
   useEffect(() => {
@@ -940,6 +972,13 @@ export function Visuals() {
             </div>
           </div>
 
+          {canRestore && (
+            <div className="ms-restore" role="status">
+              <span>Card filled from your post. Your earlier card is saved.</span>
+              <button className="studio-mini-btn" onClick={() => closeRestore(true)}>Restore it</button>
+              <button className="studio-mini-btn" onClick={() => closeRestore(false)}>Keep this one</button>
+            </div>
+          )}
           {toast && (
             <div className="absolute bottom-14 left-1/2 z-20 -translate-x-1/2 rounded-lg border px-3 py-1.5 text-[12.5px] shadow-lg" style={{ borderColor: toast.tone === "ok" ? "var(--accent-border)" : "var(--bad)", background: "var(--elevated)", color: toast.tone === "ok" ? "var(--text)" : "var(--bad)" }}>
               {toast.text}

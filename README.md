@@ -48,11 +48,16 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 - **Engage Radar**: replies on your posts during the audition window, fresh posts from larger accounts, and your "Why?" queue. Grok pulls run only when you click. Resolve, save, or turn an item into an idea.
 
 ### 05 Measure
-- Follower and post performance log, manual entry or X analytics CSV import.
-- Follower growth curve with the active plan's **target follower curve** overlaid, plus median views.
-- **Sync Recent Posts with Grok** pulls recent posts, engagement, and follower count through Live X Search.
-- **5x-Median V2 Rule** detector with **Create Same-Day V2**.
-- **Sunday Batch Review** (Repeat / Fix / Stop) saved locally, with Markdown export.
+- Range control: 7 days, 30 days, or since the plan started. Five KPI cards show followers, net change against the plan's target, median views, posts, and engagement rate, compared with the period before.
+- **Engagement rate** is likes, replies, reposts, and bookmarks added up, divided by views. Posts without views are left out.
+- Follower growth chart with the active plan's **target follower curve**.
+- **Takeaways**: up to three findings from your posts and plan, each with one next step: **Draft V2 in Studio**, **Add to Idea Bank**, or **Adjust slots in Rhythm**.
+- **Repurpose any post**: Draft V2, Rewrite with new hook, Turn into Visual, Split into 5 posts, or Save as idea. Posts at 5x your median are marked for a V2. The new draft stays linked to the original, and Measure shows how they compare, for example "V2: 1.8× original".
+  - **Split into 5 posts** opens the post in Studio's 1 Idea = 5 Posts, already split into five angles. Edit them, or press Split with AI, then save. All five drafts keep the link to the original.
+- Bar charts by pillar, format, weekday, and hour. Posts published from Studio or Rhythm keep their pillar and format, and both can be edited in the post log.
+- **Best time to post** with the number of posts behind each suggestion (fewer than 10 is called a small sample) and **Add slot to Rhythm**.
+- **Sync with Grok** pulls recent posts, engagement, and follower count through Live X Search. X analytics CSV import and manual entry also work. Posts you published in Perch are updated, not added twice.
+- **Sunday Batch Review**: Repeat, Fix, and Stop notes, a verdict per post, and a focus for next week that shows on the Plan tab. It shares one table with `perch-cli review` and exports to Markdown.
 
 ### Agent Bridge & Live Sync (v0.4.0)
 - SQLite runs in WAL mode with a 5-second busy timeout, so the app and outside tools can use `perch.db` at the same time.
@@ -78,6 +83,10 @@ cd src-tauri && cargo build --release --bin perch-cli
 ./target/release/perch-cli reply add --text "Reply to @someone: why did that change?"
 ./target/release/perch-cli reply list --status open
 ./target/release/perch-cli metrics log --followers 1250 --replies 12
+./target/release/perch-cli draft add --text "Shorter version" --format text --parent-post 12
+./target/release/perch-cli review add --repeat "Contrast hooks" --stop "Links in line one" --focus "Two originals a day" --followers 1300
+./target/release/perch-cli review add --post 12 --verdict fix --note "Hook too soft"
+./target/release/perch-cli review list --all
 ```
 
 Add `--json` for machine-readable output. The default database is `~/Library/Application Support/com.perch.app/perch.db`; override it with `--db <path>` or `PERCH_DB_PATH`. **Settings → Agent Bridge & Live Sync** shows the live sync status and the database path.

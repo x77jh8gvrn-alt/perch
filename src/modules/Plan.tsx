@@ -40,7 +40,8 @@ import {
   planPinned,
   setActivePlan,
 } from "../lib/plans";
-import type { DailyMetric, GrowthPlan, PlanMilestone, PublishedPost } from "../lib/types";
+import { currentFocus } from "../lib/measureView";
+import type { BatchReview, DailyMetric, GrowthPlan, PlanMilestone, PublishedPost } from "../lib/types";
 import {
   activeMilestoneIndex,
   fallbackDaysLabel,
@@ -73,7 +74,9 @@ export function Plan({ onOpenStudio }: { onOpenStudio: () => void }) {
   const milestones = useRows<PlanMilestone>("plan_milestones");
   const daily = useRows<DailyMetric>("daily_metrics");
   const posts = useRows<PublishedPost>("published_posts");
+  const reviews = useRows<BatchReview>("batch_reviews");
   const now = useNow(60_000);
+  const weekFocus = currentFocus(reviews.rows, now);
   const [builderOpen, setBuilderOpen] = useState(false);
   const [editing, setEditing] = useState<GrowthPlan | null>(null);
   const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "bad"; text: string } | null>(null);
@@ -123,6 +126,15 @@ export function Plan({ onOpenStudio }: { onOpenStudio: () => void }) {
             }
           />
           <KpiRow plan={plan} daily={daily.rows} now={now} />
+          {weekFocus && (
+            <section className="panel ms-focus">
+              <span className="plan-focus-icon" aria-hidden><Target size={12} /></span>
+              <span className="plan-focus-text">
+                <span className="plan-focus-kicker">This week's focus, from Sunday's review</span>
+                <span className="plan-focus-title">{weekFocus}</span>
+              </span>
+            </section>
+          )}
           <TodayExecution plan={plan} daily={daily.rows} posts={posts.rows} now={now} milestones={planMilestones} onOpenStudio={onOpenStudio} />
           <Roadmap plan={plan} milestones={planMilestones} save={milestones.save} remove={milestones.remove} now={now} />
           <div className="grid gap-4 xl:grid-cols-2">

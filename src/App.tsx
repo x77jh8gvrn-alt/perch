@@ -18,6 +18,9 @@ import { QuickCaptureModal } from "./components/QuickCaptureModal";
 import { SlotDuePrompt } from "./components/SlotDuePrompt";
 import { migrateWhyQueue } from "./lib/engage";
 import { startReminders } from "./lib/reminders";
+import { setStudioSeed, type StudioSeed } from "./lib/studioSeed";
+import { VISUAL_SEED_KEY, type VisualSeed } from "./lib/visualsModel";
+import type { SlotSeed } from "./modules/RhythmDialogs";
 import type { GrowthPlan } from "./lib/types";
 import { useUpdaterState } from "./lib/useUpdater";
 import { openUpdateModal, runUpdateCheck, startUpdateWatcher, updateBadgeLabel } from "./lib/updater";
@@ -42,6 +45,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [scoutTab, setScoutTab] = useState<ScoutTab>("radar");
   const [rhythmTab, setRhythmTab] = useState<RhythmTab>("calendar");
+  const [slotSeed, setSlotSeed] = useState<SlotSeed | null>(null);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captured, setCaptured] = useState<string | null>(null);
   const plans = useRows<GrowthPlan>("growth_plans");
@@ -84,16 +88,17 @@ export default function App() {
     setView("scout");
   };
 
-  const writeForSlot = (planned_at: string) => {
-    sessionStorage.removeItem("perch:studio-draft-id");
-    sessionStorage.setItem("perch:studio-seed", JSON.stringify({ planned_at }));
+  const openStudio = (seed: StudioSeed) => {
+    setStudioSeed(seed);
     setView("studio");
   };
 
+  const writeForSlot = (planned_at: string) => {
+    openStudio({ planned_at });
+  };
+
   const openDraft = (id: number, seed?: { context?: string; label?: string }) => {
-    if (seed) sessionStorage.setItem("perch:studio-seed", JSON.stringify(seed));
-    else sessionStorage.removeItem("perch:studio-seed");
-    sessionStorage.setItem("perch:studio-draft-id", String(id));
+    setStudioSeed(seed ?? null, id);
     setView("studio");
   };
 
@@ -154,9 +159,7 @@ export default function App() {
       label: "Create draft",
       hint: "02 Studio",
       run: () => {
-        sessionStorage.removeItem("perch:studio-draft-id");
-        sessionStorage.setItem("perch:studio-seed", JSON.stringify({ body: "" }));
-        setView("studio");
+        openStudio({ body: "" });
       },
     },
     {
@@ -221,7 +224,7 @@ export default function App() {
 
   const current = NAV.find((n) => n.id === view) ?? NAV[0];
   // These modules draw their own top bar with controls.
-  const ownHeader = view === "scout" || view === "studio" || view === "visuals" || view === "rhythm";
+  const ownHeader = view === "scout" || view === "studio" || view === "visuals" || view === "rhythm" || view === "measure";
   const dark = typeof document !== "undefined" && document.documentElement.classList.contains("dark");
 
   return (
@@ -302,9 +305,24 @@ export default function App() {
           {view === "studio" && <Studio />}
           {view === "visuals" && <Visuals />}
           {view === "rhythm" && (
-            <Rhythm tab={rhythmTab} onTab={setRhythmTab} onEditDraft={(id) => openDraft(id)} onWriteFor={writeForSlot} />
+            <Rhythm tab={rhythmTab} onTab={setRhythmTab} onEditDraft={(id) => openDraft(id)} onWriteFor={writeForSlot} slotSeed={slotSeed} onSlotSeedUsed={() => setSlotSeed(null)} />
           )}
-          {view === "measure" && <Measure onOpenStudio={() => setView("studio")} />}
+          {view === "measure" && (
+            <Measure
+              onOpenDraft={(id) => openDraft(id)}
+              onOpenStudio={openStudio}
+              onOpenVisuals={(seed: VisualSeed) => {
+                sessionStorage.setItem(VISUAL_SEED_KEY, JSON.stringify(seed));
+                setView("visuals");
+              }}
+              onOpenIdeas={() => openScout("ideas")}
+              onOpenSlots={(seed) => {
+                setRhythmTab("calendar");
+                setSlotSeed(seed);
+                setView("rhythm");
+              }}
+            />
+          )}
         </div>
       </main>
       {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} />}
