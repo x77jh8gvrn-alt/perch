@@ -5,7 +5,7 @@
 import { isTauri } from "./storage";
 
 /** Fallback version shown in the browser preview, kept in sync with package.json. */
-export const APP_VERSION = "0.4.1";
+export const APP_VERSION = "0.5.0";
 
 export const RELEASES_URL = "https://github.com/x77jh8gvrn-alt/perch/releases";
 

@@ -144,60 +144,70 @@ export default function App() {
 
   return (
     <div className="flex h-full">
-      <aside className="flex w-56 shrink-0 flex-col border-r pt-12" style={{ background: "var(--sidebar)", borderColor: "var(--border)" }} data-tauri-drag-region>
-        <div className="px-4 pb-4">
-          <div className="text-lg font-semibold tracking-tight">Perch</div>
-          <div className="muted text-[12px]">X Creator Command Center</div>
+      <aside className="flex w-[240px] shrink-0 flex-col border-r pt-11" style={{ background: "var(--sidebar)", borderColor: "var(--border)" }} data-tauri-drag-region>
+        <div className="flex items-center gap-2.5 px-4 pb-5 pt-1">
+          <span className="brand-mark" aria-hidden>P</span>
+          <div className="min-w-0">
+            <div className="text-[15px] font-semibold leading-tight tracking-tight">Perch</div>
+            <div className="muted truncate text-[11px]">X Creator Command Center</div>
+          </div>
         </div>
-        <nav className="flex-1 space-y-1 px-2">
-          {NAV.map((n) => {
+        <div className="micro px-4 pb-2">Workflow</div>
+        <nav className="flex-1 space-y-0.5 px-2.5">
+          {NAV.map((n, i) => {
             const Icon = n.icon;
             const active = n.id === view;
             return (
               <button
                 key={n.id}
                 onClick={() => setView(n.id)}
-                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium"
-                style={{ background: active ? "var(--accent-soft)" : "transparent", color: active ? "var(--accent)" : "var(--text)" }}
+                className={"nav-item " + (active ? "nav-item-active" : "")}
+                aria-current={active ? "page" : undefined}
+                title={`${n.step} ${n.label} (⌘${i + 1})`}
               >
-                <Icon size={16} />
-                <span className="muted w-5 text-[11px] tabular-nums">{n.step}</span>
-                {n.label}
+                <Icon size={15} className="nav-icon" />
+                <span className="nav-step muted w-5 text-[11px] tabular-nums">{n.step}</span>
+                <span className="truncate">{n.label}</span>
+                <span className="kbd ml-auto">⌘{i + 1}</span>
               </button>
             );
           })}
         </nav>
-        <div className="space-y-1 border-t p-2" style={{ borderColor: "var(--border)" }}>
+        <div className="space-y-0.5 border-t p-2.5" style={{ borderColor: "var(--border)" }}>
           {updateBadge && (
             <button
-              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12px] font-semibold text-white"
-              style={{ background: "var(--accent)" }}
+              className="btn btn-primary mb-1 w-full"
               onClick={() => setSettingsOpen(true)}
               title="Open Settings → App updates"
             >
-              <ArrowDownCircle size={16} /> {updateBadge}
+              <ArrowDownCircle size={15} /> {updateBadge}
             </button>
           )}
-          <button className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px]" onClick={() => setPaletteOpen(true)}>
-            <CommandIcon size={16} /> Commands <span className="muted ml-auto text-[11px]">⌘K</span>
+          <button className="nav-item" onClick={() => setPaletteOpen(true)}>
+            <CommandIcon size={15} className="nav-icon" /> Commands <span className="kbd ml-auto">⌘K</span>
           </button>
-          <button className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px]" onClick={() => setSettingsOpen(true)}>
-            <SettingsIcon size={16} /> Settings <span className="muted ml-auto text-[11px]">⌘,</span>
+          <button className="nav-item" onClick={() => setSettingsOpen(true)}>
+            <SettingsIcon size={15} className="nav-icon" /> Settings <span className="kbd ml-auto">⌘,</span>
           </button>
-          <button className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px]" onClick={() => setTheme(dark ? "light" : "dark")}>
-            {dark ? <Sun size={16} /> : <Moon size={16} />} {dark ? "Light mode" : "Dark mode"}
+          <button className="nav-item" onClick={() => setTheme(dark ? "light" : "dark")}>
+            {dark ? <Sun size={15} className="nav-icon" /> : <Moon size={15} className="nav-icon" />} {dark ? "Light mode" : "Dark mode"}
           </button>
-          {!isTauri() && <p className="muted px-3 py-1 text-[11px]">Browser preview · data in localStorage</p>}
+          <div className="muted flex items-center gap-2 px-2.5 pb-1 pt-2 text-[11px]">
+            <span className="status-dot" />
+            {isTauri() ? "Local-first · synced to perch.db" : "Browser preview · localStorage"}
+          </div>
         </div>
       </aside>
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center border-b px-6" style={{ borderColor: "var(--border)" }} data-tauri-drag-region>
-          <h1 className="text-[15px] font-semibold">
-            <span className="muted mr-2">{current.step}</span>
-            {current.label}
-          </h1>
-        </header>
-        <div className="flex-1 overflow-y-auto p-6">
+        {view !== "visuals" && (
+          <header className="flex h-12 shrink-0 items-center border-b px-6" style={{ borderColor: "var(--border)", background: "color-mix(in srgb, var(--sidebar) 60%, var(--bg))" }} data-tauri-drag-region>
+            <h1 className="text-[14px] font-semibold">
+              <span className="muted mr-2 tabular-nums">{current.step}</span>
+              {current.label}
+            </h1>
+          </header>
+        )}
+        <div className={view === "visuals" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "flex-1 overflow-y-auto p-6"}>
           {view === "plan" && <Plan onOpenStudio={() => setView("studio")} />}
           {view === "scout" && <Scout onOpenStudio={() => setView("studio")} />}
           {view === "studio" && <Studio />}
