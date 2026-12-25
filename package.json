@@ -1,7 +1,7 @@
 {
   "name": "perch",
   "private": true,
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Local-first, open-source native macOS X Creator Command Center",
   "license": "MIT",
   "type": "module",
