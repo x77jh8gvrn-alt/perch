@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BarChart3, CalendarClock, Command as CommandIcon, Image, Moon, Radar, Settings as SettingsIcon, Sun, PenLine, Target } from "lucide-react";
+import { BarChart3, CalendarClock, Command as CommandIcon, Image, Moon, Radar, Settings as SettingsIcon, Sun, PenLine, Target, ArrowDownCircle } from "lucide-react";
 import { Plan } from "./modules/Plan";
 import { CommandPalette, type Command } from "./modules/CommandPalette";
 import { Scout } from "./modules/Scout";
@@ -11,6 +11,8 @@ import { Settings } from "./modules/Settings";
 import { downloadText, exportBackup, isTauri } from "./lib/storage";
 import { exportPlanBundle } from "./lib/plans";
 import { useLocalSetting } from "./lib/hooks";
+import { useUpdaterState } from "./lib/useUpdater";
+import { runUpdateCheck, updateBadgeLabel } from "./lib/updater";
 
 type View = "plan" | "scout" | "studio" | "visuals" | "rhythm" | "measure";
 
@@ -31,6 +33,13 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [theme, setTheme] = useLocalSetting<"light" | "dark" | "system">("theme", "system");
+  const updater = useUpdaterState();
+  const updateBadge = updateBadgeLabel(updater);
+
+  // Quiet, non-blocking update check on launch.
+  useEffect(() => {
+    void runUpdateCheck({ quiet: true });
+  }, []);
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -119,6 +128,15 @@ export default function App() {
       },
     },
     { id: "settings", label: "Open Settings", hint: "⌘,", run: () => setSettingsOpen(true) },
+    {
+      id: "check-updates",
+      label: "Check for Updates",
+      hint: updater.availableVersion ? `v${updater.availableVersion} available` : "App updates",
+      run: () => {
+        setSettingsOpen(true);
+        void runUpdateCheck();
+      },
+    },
   ];
 
   const current = NAV.find((n) => n.id === view) ?? NAV[0];
@@ -150,6 +168,16 @@ export default function App() {
           })}
         </nav>
         <div className="space-y-1 border-t p-2" style={{ borderColor: "var(--border)" }}>
+          {updateBadge && (
+            <button
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12px] font-semibold text-white"
+              style={{ background: "var(--accent)" }}
+              onClick={() => setSettingsOpen(true)}
+              title="Open Settings → App updates"
+            >
+              <ArrowDownCircle size={16} /> {updateBadge}
+            </button>
+          )}
           <button className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px]" onClick={() => setPaletteOpen(true)}>
             <CommandIcon size={16} /> Commands <span className="muted ml-auto text-[11px]">⌘K</span>
           </button>

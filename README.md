@@ -87,6 +87,18 @@ Browser preview of the UI (uses localStorage instead of SQLite; RSS and AI calls
 pnpm dev
 ```
 
+## Updates
+
+Starting with **v0.3.0**, Perch updates itself in one click:
+
+- Perch quietly checks [GitHub Releases](https://github.com/x77jh8gvrn-alt/perch/releases) on launch (`releases/latest/download/latest.json`).
+- When a newer version exists, an **Update vX.Y.Z available** button appears in the sidebar footer.
+- Open **Settings → App updates** (or run **Check for Updates** from the ⌘K command palette) and click **Download & Restart**. Perch downloads the signed update, verifies its signature, installs it, and relaunches.
+
+Every update bundle is signed with the project's updater key; the matching public key ships inside the app, so a tampered download is rejected. Pushing a `v*` tag builds the universal macOS app in GitHub Actions and publishes a GitHub Release with the `.dmg`, the `.app.tar.gz` updater bundle, its `.sig`, and `latest.json`.
+
+> v0.1 and v0.2 builds don't include the updater, so moving from those to v0.3.0 requires installing the v0.3.0 `.dmg` once. After that, updates happen inside the app.
+
 ## Development
 
 ```bash

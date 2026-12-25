@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { Download, KeyRound, Trash2, X } from "lucide-react";
+import { Download, KeyRound, RefreshCw, RotateCw, Trash2, X } from "lucide-react";
+import { useUpdaterState } from "../lib/useUpdater";
+import { formatUpdateStatus, RELEASES_URL, runUpdateCheck, runUpdateInstall } from "../lib/updater";
 import { Notice, errorMessage } from "../components/ui";
 import { useLocalSetting } from "../lib/hooks";
 import { databasePath, downloadText, exportBackup, isTauri, secretDelete, secretExists, secretSet } from "../lib/storage";
@@ -20,6 +22,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const [hasKey, setHasKey] = useState<Record<string, boolean>>({});
   const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
   const [dbPath, setDbPath] = useState("");
+  const updater = useUpdaterState();
 
   const refresh = async () => {
     const next: Record<string, boolean> = {};
@@ -111,6 +114,40 @@ export function Settings({ onClose }: { onClose: () => void }) {
         )}
 
         {msg && <div className="mb-3"><Notice tone={msg.tone}>{msg.text}</Notice></div>}
+
+        <div className="mt-4 border-t pt-4" style={{ borderColor: "var(--border)" }}>
+          <span className="label">App updates</span>
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
+            <span className="font-medium">Perch v{updater.currentVersion}</span>
+            <span className="muted">·</span>
+            <span className={updater.phase === "available" ? "font-medium" : "muted"} style={updater.phase === "available" ? { color: "var(--accent)" } : undefined}>
+              {formatUpdateStatus(updater)}
+            </span>
+          </div>
+          {updater.phase === "downloading" && updater.progress !== null && (
+            <div className="mb-2 h-1.5 w-full overflow-hidden rounded-full" style={{ background: "var(--accent-soft)" }} aria-label="Download progress">
+              <div className="h-full rounded-full transition-all" style={{ width: updater.progress + "%", background: "var(--accent)" }} />
+            </div>
+          )}
+          {updater.phase === "available" && updater.notes && (
+            <p className="muted mb-2 max-h-24 overflow-y-auto whitespace-pre-wrap text-[12px]">{updater.notes}</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button className="btn" disabled={updater.phase === "checking" || updater.phase === "downloading" || updater.phase === "installing"} onClick={() => void runUpdateCheck()}>
+              <RefreshCw size={14} className={updater.phase === "checking" ? "animate-spin" : ""} /> Check for Updates
+            </button>
+            {(updater.phase === "available" || ((updater.phase === "downloading" || updater.phase === "installing") && updater.availableVersion)) && (
+              <button className="btn btn-primary" disabled={updater.phase !== "available"} onClick={() => void runUpdateInstall()}>
+                <RotateCw size={14} /> {updater.phase === "available" ? "Download & Restart" : formatUpdateStatus(updater)}
+              </button>
+            )}
+          </div>
+          <p className="muted mt-1 text-[12px]">
+            Updates are downloaded from signed{" "}
+            <a href={RELEASES_URL} target="_blank" rel="noreferrer" style={{ color: "var(--accent)" }}>GitHub Releases</a>{" "}
+            and verified before installing. Perch checks quietly on launch.
+          </p>
+        </div>
 
         <div className="mt-4 border-t pt-4" style={{ borderColor: "var(--border)" }}>
           <span className="label">Data</span>
