@@ -4,7 +4,8 @@ import { Card, Empty, Notice, fmtDate } from "../components/ui";
 import { useNow, useRows } from "../lib/hooks";
 import { notify, openExternal, xComposerUrl } from "../lib/storage";
 import { REPLY_CAP, auditionStatus, formatDuration, localDay, replyCapStatus, spacingStatus } from "../lib/spacing";
-import type { DailyMetric, Draft, DraftStatus, PublishedPost } from "../lib/types";
+import { activePlan } from "../lib/plans";
+import type { DailyMetric, Draft, DraftStatus, GrowthPlan, PublishedPost } from "../lib/types";
 
 type Filter = "all" | DraftStatus;
 
@@ -26,6 +27,8 @@ export function Rhythm({ onEditDraft }: { onEditDraft: (id: number) => void }) {
   const drafts = useRows<Draft>("drafts");
   const posts = useRows<PublishedPost>("published_posts");
   const daily = useRows<DailyMetric>("daily_metrics");
+  const plans = useRows<GrowthPlan>("growth_plans");
+  const plan = activePlan(plans.rows);
   const now = useNow(1000);
   const [filter, setFilter] = useState<Filter>("all");
   const [copied, setCopied] = useState<number | null>(null);
@@ -59,7 +62,11 @@ export function Rhythm({ onEditDraft }: { onEditDraft: (id: number) => void }) {
   const today = localDay(new Date(now));
   const todayRow = daily.rows.find((d) => d.day === today);
   const replies = todayRow?.replies_sent ?? 0;
-  const cap = replyCapStatus(replies);
+  const replyCap = plan?.daily_reply_cap ?? REPLY_CAP;
+  const postTarget = plan?.daily_post_target ?? 2;
+  const cap = replyCapStatus(replies, replyCap);
+  const originalsToday = posts.rows.filter((p) => localDay(new Date(p.published_at)) === today).length;
+  const planProgress = Math.min(1, originalsToday / Math.max(1, postTarget));
 
   const setReplies = async (n: number) => {
     const value = Math.max(0, n);
@@ -89,6 +96,22 @@ export function Rhythm({ onEditDraft }: { onEditDraft: (id: number) => void }) {
 
   return (
     <div className="space-y-4">
+      <Card
+        title="Today's Plan Progress"
+        actions={<span className="muted text-[12px]">{plan ? `From plan: ${plan.name}` : "No active plan: default 2 originals/day, 80 replies"}</span>}
+      >
+        <div className="mb-1 flex justify-between text-[13px]">
+          <span>{originalsToday} / {postTarget} standalone originals today</span>
+          <span className="muted">{replies} / {replyCap} replies</span>
+        </div>
+        <div className="h-2 w-full overflow-hidden rounded-full" style={{ background: "var(--border)" }}>
+          <div className="h-full rounded-full" style={{ width: `${Math.round(planProgress * 100)}%`, background: planProgress >= 1 ? "var(--ok)" : "var(--accent)" }} />
+        </div>
+        <p className="muted mt-2 text-[12px]">
+          {originalsToday >= postTarget ? "Daily post target hit. " : `${postTarget - originalsToday} more to hit today's target. `}
+          {spacing.safe ? "Spacing is clear for the next post." : "Wait for the 4-hour spacing window before posting again."}
+        </p>
+      </Card>
       <div className="grid gap-4 lg:grid-cols-3">
         <Card title="4-hour Spacing Guard">
           {spacing.safe ? (
@@ -122,7 +145,7 @@ export function Rhythm({ onEditDraft }: { onEditDraft: (id: number) => void }) {
           )}
         </Card>
 
-        <Card title={"Daily Reply Cap (<" + REPLY_CAP + "/day)"}>
+        <Card title={"Daily Reply Cap (<" + replyCap + "/day)"}>
           <div className="flex items-baseline justify-between">
             <span className="text-3xl font-semibold tabular-nums" style={{ color: cap.overCap ? "var(--bad)" : cap.nearCap ? "var(--warn)" : undefined }}>{replies}</span>
             <span className="muted text-[13px]">{cap.remaining} left today</span>
@@ -136,7 +159,7 @@ export function Rhythm({ onEditDraft }: { onEditDraft: (id: number) => void }) {
             </button>
             <button className="btn" disabled={replies === 0} onClick={() => void setReplies(replies - 1)}>Undo</button>
           </div>
-          {cap.overCap && <div className="mt-2"><Notice tone="bad">You reached the {REPLY_CAP}-reply daily cap.</Notice></div>}
+          {cap.overCap && <div className="mt-2"><Notice tone="bad">You reached the {replyCap}-reply daily cap.</Notice></div>}
         </Card>
       </div>
 

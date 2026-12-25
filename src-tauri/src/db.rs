@@ -5,6 +5,7 @@ use std::sync::Mutex;
 pub struct Db(pub Mutex<Connection>);
 
 const MIGRATION: &str = include_str!("../migrations/0001_init.sql");
+const MIGRATION_PLANS: &str = include_str!("../migrations/0002_plans.sql");
 
 /// Tables and the columns the frontend may read or write. Acts as a whitelist so
 /// table and column names interpolated into SQL can never come from user input.
@@ -31,6 +32,18 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ),
     ("daily_metrics", &["profile_id", "day", "followers", "replies_sent", "originals_posted"]),
     ("batch_reviews", &["profile_id", "week_start", "post_id", "verdict", "note", "created_at"]),
+    (
+        "growth_plans",
+        &[
+            "name", "handle", "start_date", "target_days", "start_followers", "target_followers", "daily_post_target",
+            "daily_reply_cap", "backstory", "pillars_json", "bios_json", "pinned_posts_json", "hooks_json", "is_active",
+            "created_at", "updated_at",
+        ],
+    ),
+    (
+        "plan_milestones",
+        &["plan_id", "phase", "week_number", "title", "description", "target_followers", "done", "sort_order"],
+    ),
 ];
 
 pub const TABLE_NAMES: &[&str] = &[
@@ -41,6 +54,8 @@ pub const TABLE_NAMES: &[&str] = &[
     "published_posts",
     "daily_metrics",
     "batch_reviews",
+    "growth_plans",
+    "plan_milestones",
 ];
 
 fn columns(table: &str) -> Result<&'static [&'static str], String> {
@@ -61,6 +76,8 @@ pub fn init(conn: &Connection) -> Result<(), String> {
     conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")
         .map_err(|e| e.to_string())?;
     conn.execute_batch(MIGRATION).map_err(|e| e.to_string())?;
+    // v0.2 migration: additive only (CREATE TABLE IF NOT EXISTS), so v0.1 databases keep their data.
+    conn.execute_batch(MIGRATION_PLANS).map_err(|e| e.to_string())?;
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM profiles", [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
@@ -219,12 +236,12 @@ mod tests {
     }
 
     #[test]
-    fn creates_all_seven_tables_and_default_profile() {
+    fn creates_all_tables_and_default_profile() {
         let conn = mem();
         for t in TABLE_NAMES {
             assert!(list(&conn, t).is_ok(), "{t}");
         }
-        assert_eq!(TABLE_NAMES.len(), 7);
+        assert_eq!(TABLE_NAMES.len(), 9);
         assert_eq!(list(&conn, "profiles").unwrap().len(), 1);
     }
 
@@ -249,6 +266,24 @@ mod tests {
         let row = upsert(&conn, "voice_samples", &obj(json!({"body": "sample", "is_top_post": true, "evil": 1}))).unwrap();
         assert_eq!(row["is_top_post"], 1);
         assert!(row.get("evil").is_none());
+    }
+
+    #[test]
+    fn v01_database_migrates_without_losing_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Simulate a v0.1 database: only the original migration has run.
+        conn.execute_batch(MIGRATION).unwrap();
+        conn.execute("INSERT INTO profiles (id, handle, display_name, timezone, created_at) VALUES (1, 'me', '', 'UTC', 'x')", []).unwrap();
+        conn.execute(
+            "INSERT INTO drafts (body, status, created_at, updated_at) VALUES ('kept', 'draft', 'x', 'x')",
+            [],
+        )
+        .unwrap();
+        init(&conn).unwrap();
+        init(&conn).unwrap(); // idempotent
+        assert_eq!(list(&conn, "drafts").unwrap().len(), 1);
+        assert!(list(&conn, "growth_plans").unwrap().is_empty());
+        assert!(list(&conn, "plan_milestones").unwrap().is_empty());
     }
 
     #[test]

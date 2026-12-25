@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, Plus, Save, Sparkles, Star, Trash2 } from "lucide-react";
+import { Check, Copy, Plus, Save, Sparkles, Star, Trash2, UnfoldVertical } from "lucide-react";
 import { Card, Empty, Notice, errorMessage } from "../components/ui";
 import { useLocalSetting, useNow, useRows } from "../lib/hooks";
 import { aiGenerate } from "../lib/storage";
@@ -17,13 +17,16 @@ import {
   voiceSystemPrompt,
   type AngleDraft,
 } from "../lib/writer";
-import type { Draft, Profile, Provider, PublishedPost, VoiceSample } from "../lib/types";
+import { activePlan, planHooks, planPillars, type PlanHook } from "../lib/plans";
+import { flattenThread, looksLikeThread } from "../lib/thread";
+import type { Draft, GrowthPlan, Profile, Provider, PublishedPost, VoiceSample } from "../lib/types";
 
 interface Seed {
   body?: string;
   source_url?: string | null;
   context?: string;
   angle?: string;
+  pillar?: string;
 }
 
 function takeSeed(): Seed | null {
@@ -45,13 +48,21 @@ export function Studio() {
   const posts = useRows<PublishedPost>("published_posts");
   const samples = useRows<VoiceSample>("voice_samples");
   const profiles = useRows<Profile>("profiles");
+  const plans = useRows<GrowthPlan>("growth_plans");
   const now = useNow(60000);
+  const plan = activePlan(plans.rows);
+  const pillars = planPillars(plan);
+  const planHookList = planHooks(plan);
+  const [hookPickerOpen, setHookPickerOpen] = useState(false);
+  const [firstReply, setFirstReply] = useState("");
+  const [replyCopied, setReplyCopied] = useState(false);
 
   const [provider] = useLocalSetting<Provider>("provider", "xai");
   const [model] = useLocalSetting<string>("model", "");
   const [ollamaUrl] = useLocalSetting<string>("ollamaUrl", "http://localhost:11434");
 
   const [seed] = useState<Seed | null>(() => takeSeed());
+  const [pillar, setPillar] = useState<string>(seed?.pillar ?? "");
   const [idea, setIdea] = useState(seed?.context ?? "");
   const [body, setBody] = useState(seed?.body ?? "");
   const [sourceUrl, setSourceUrl] = useState<string | null>(seed?.source_url ?? null);
@@ -84,7 +95,10 @@ export function Studio() {
   function loadDraft(d: Draft) {
     setEditingId(d.id);
     setBody(d.body);
-    setAngle(d.angle);
+    if (d.angle?.startsWith("pillar:")) {
+      setPillar(d.angle.slice(7));
+      setAngle(null);
+    } else setAngle(d.angle);
     setSourceUrl(d.source_url);
     setIdeaId(d.idea_id);
     setPlannedAt(d.planned_at ? toLocalInput(d.planned_at) : "");
@@ -154,6 +168,23 @@ export function Studio() {
     }
   };
 
+  const insertHook = (h: PlanHook) => {
+    if (!body.trim()) setBody(h.text);
+    else pickHook(h.text.split("\n")[0]);
+    if (h.pillar) setPillar(h.pillar);
+    if (!idea.trim()) setIdea(h.text);
+  };
+
+  const flatten = () => {
+    const res = flattenThread(body);
+    if (res.parts <= 1 && res.text === body.trim()) {
+      setMessage({ tone: "warn", text: "This already reads as a standalone post." });
+      return;
+    }
+    setBody(res.text);
+    setMessage({ tone: "ok", text: `Flattened ${res.parts} thread parts into one standalone post.` });
+  };
+
   const saveDraft = async (status: "draft" | "ready") => {
     if (!body.trim()) return setMessage({ tone: "warn", text: "The draft is empty." });
     const nowIso = new Date().toISOString();
@@ -161,7 +192,7 @@ export function Studio() {
       ...(editingId ? { id: editingId } : { created_at: nowIso }),
       body,
       status,
-      angle,
+      angle: angle ?? (pillar ? "pillar:" + pillar : null),
       idea_id: ideaId,
       source_url: sourceUrl,
       hook_options: JSON.stringify(hooks.filter((h) => h.trim())),
@@ -217,7 +248,44 @@ export function Studio() {
             </>
           }
         >
-          {angle && <div className="mb-2"><span className="chip">{ANGLE_LABEL[angle as keyof typeof ANGLE_LABEL] ?? angle}</span></div>}
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            {angle && <span className="chip">{ANGLE_LABEL[angle as keyof typeof ANGLE_LABEL] ?? angle}</span>}
+            {pillars.length > 0 && (
+              <label className="flex items-center gap-2 text-[12px]">
+                <span className="muted">Pillar</span>
+                <select className="input w-auto" value={pillar} onChange={(e) => setPillar(e.target.value)}>
+                  <option value="">No pillar</option>
+                  {pillars.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+                </select>
+              </label>
+            )}
+            {planHookList.length > 0 && (
+              <button className="btn" onClick={() => setHookPickerOpen((o) => !o)}>Insert Hook from Plan</button>
+            )}
+            <button className="btn" disabled={!body.trim()} onClick={flatten} title="Remove 1/, 2/ thread markers and merge thread posts into one standalone post">
+              <UnfoldVertical size={14} /> Flatten Thread → Standalone Post
+            </button>
+            {looksLikeThread(body) && <span className="chip">Looks like a thread</span>}
+          </div>
+          {hookPickerOpen && (
+            <div className="mb-3 max-h-64 overflow-y-auto rounded-lg border p-2" style={{ borderColor: "var(--border)" }}>
+              {planHookList
+                .filter((h) => !pillar || !h.pillar || h.pillar === pillar)
+                .map((h: PlanHook, i) => (
+                  <button
+                    key={i}
+                    className="block w-full rounded-md px-2 py-1 text-left text-[13px] hover:opacity-80"
+                    onClick={() => {
+                      insertHook(h);
+                      setHookPickerOpen(false);
+                    }}
+                  >
+                    {h.pillar && <span className="muted mr-2 text-[11px]">{h.pillar}</span>}
+                    {h.text.length > 160 ? h.text.slice(0, 160) + "…" : h.text}
+                  </button>
+                ))}
+            </div>
+          )}
           <textarea className="input" rows={9} placeholder="Write your post…" value={body} onChange={(e) => setBody(e.target.value)} />
           <div className="mt-2 flex flex-wrap items-end gap-3">
             <label>
@@ -225,6 +293,24 @@ export function Studio() {
               <input className="input" type="datetime-local" value={plannedAt} onChange={(e) => setPlannedAt(e.target.value)} />
             </label>
             {sourceUrl && <span className="muted text-[12px]">Source: {sourceUrl}</span>}
+          </div>
+          <div className="mt-3">
+            <span className="label">First-reply link companion (keep links out of the main post)</span>
+            <div className="flex flex-wrap gap-2">
+              <input className="input flex-1 min-w-[220px]" placeholder="e.g. Link to the app: https://…" value={firstReply} onChange={(e) => setFirstReply(e.target.value)} />
+              <button
+                className="btn"
+                disabled={!firstReply.trim()}
+                onClick={() => {
+                  void navigator.clipboard.writeText(firstReply.trim());
+                  setReplyCopied(true);
+                  setTimeout(() => setReplyCopied(false), 1500);
+                }}
+              >
+                {replyCopied ? <Check size={14} /> : <Copy size={14} />} {replyCopied ? "Copied" : "Copy first reply"}
+              </button>
+            </div>
+            <p className="muted mt-1 text-[12px]">Post this as your own first reply right after publishing. Links in the main post cut reach.</p>
           </div>
           {message && <div className="mt-3"><Notice tone={message.tone}>{message.text}</Notice></div>}
         </Card>

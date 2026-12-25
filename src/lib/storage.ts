@@ -42,6 +42,8 @@ export const TABLES: TableName[] = [
   "published_posts",
   "daily_metrics",
   "batch_reviews",
+  "growth_plans",
+  "plan_milestones",
 ];
 
 export async function listRows<T>(table: TableName): Promise<T[]> {
@@ -169,4 +171,98 @@ export function xSearchUrl(query: string): string {
 
 export function xComposerUrl(text: string): string {
   return "https://x.com/intent/post?text=" + encodeURIComponent(text);
+}
+
+// ---------- Grok Live X Search (native app only; key stays in the macOS Keychain) ----------
+
+export interface GrokScoutTopic {
+  title: string;
+  summary: string;
+  why_it_matters: string;
+}
+
+export interface GrokScoutPost {
+  author: string;
+  handle: string;
+  url: string;
+  summary: string;
+  posted_at: string | null;
+  views: number | null;
+  why_it_matters: string;
+  suggested_quote_angle: string;
+  suggested_original_angle: string;
+  lane: string;
+}
+
+export interface GrokScoutResult {
+  topics: GrokScoutTopic[];
+  posts: GrokScoutPost[];
+  citations: string[];
+  model: string;
+  x_posts_fetched: number | null;
+}
+
+export interface GrokAuditResult {
+  handle: string;
+  display_name: string;
+  followers: number | null;
+  bio: string;
+  recent_themes: string[];
+  top_post: string;
+  top_post_url: string;
+  bottlenecks: string[];
+  strengths: string[];
+  summary: string;
+  citations: string[];
+  model: string;
+}
+
+export interface GrokMetricPost {
+  body: string;
+  url: string;
+  published_at: string | null;
+  views: number | null;
+  likes: number | null;
+  replies: number | null;
+  reposts: number | null;
+  bookmarks: number | null;
+}
+
+export interface GrokMetricsResult {
+  handle: string;
+  followers: number | null;
+  posts: GrokMetricPost[];
+  citations: string[];
+  model: string;
+}
+
+export interface GrokPlanInput {
+  handle: string;
+  start_followers?: number | null;
+  target_followers?: number | null;
+  target_days?: number | null;
+  backstory?: string | null;
+  pillars?: string[];
+}
+
+const NATIVE_ONLY = "Grok Live X Search runs in the native Mac app so your xAI key stays in the macOS Keychain. Run pnpm tauri dev.";
+
+export async function grokScoutX(input: { pillars: string[]; queries: string[]; hours_back?: number; handle?: string | null }): Promise<GrokScoutResult> {
+  if (isTauri()) return invoke<GrokScoutResult>("grok_scout_x", { input });
+  throw new Error(NATIVE_ONLY);
+}
+
+export async function grokAuditHandle(handle: string): Promise<GrokAuditResult> {
+  if (isTauri()) return invoke<GrokAuditResult>("grok_audit_handle", { handle });
+  throw new Error(NATIVE_ONLY);
+}
+
+export async function grokGeneratePlan(input: GrokPlanInput): Promise<Record<string, unknown>> {
+  if (isTauri()) return invoke<Record<string, unknown>>("grok_generate_plan", { input });
+  throw new Error(NATIVE_ONLY);
+}
+
+export async function grokRefreshMetrics(handle: string): Promise<GrokMetricsResult> {
+  if (isTauri()) return invoke<GrokMetricsResult>("grok_refresh_metrics", { handle });
+  throw new Error(NATIVE_ONLY);
 }

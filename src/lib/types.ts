@@ -5,7 +5,9 @@ export type TableName =
   | "drafts"
   | "published_posts"
   | "daily_metrics"
-  | "batch_reviews";
+  | "batch_reviews"
+  | "growth_plans"
+  | "plan_milestones";
 
 export interface Profile {
   id: number;
@@ -103,4 +105,36 @@ export interface FeedItem {
   link: string;
   published: string | null;
   summary: string;
+}
+
+export interface GrowthPlan {
+  id: number;
+  name: string;
+  handle: string;
+  start_date: string;
+  target_days: number;
+  start_followers: number;
+  target_followers: number;
+  daily_post_target: number;
+  daily_reply_cap: number;
+  backstory: string;
+  pillars_json: string;
+  bios_json: string;
+  pinned_posts_json: string;
+  hooks_json: string;
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PlanMilestone {
+  id: number;
+  plan_id: number;
+  phase: string;
+  week_number: number;
+  title: string;
+  description: string;
+  target_followers: number | null;
+  done: number;
+  sort_order: number;
 }

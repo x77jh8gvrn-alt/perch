@@ -1,0 +1,577 @@
+//! Grok Live X Search via the xAI Responses API.
+//!
+//! Verified against https://docs.x.ai/developers/tools/x-search (Dec 2026):
+//! POST /v1/responses with `tools: [{ "type": "x_search", "from_date": "YYYY-MM-DD", ... }]`.
+//! The answer text lives in `output[]` items of `type: "message"`, inside
+//! `content[]` parts of `type: "output_text"`. Citations are a top-level `citations` array.
+//! The xAI key is read from the macOS Keychain by the command layer and never returned.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+pub const RESPONSES_URL: &str = "https://api.x.ai/v1/responses";
+/// Current flagship model used in the xAI X Search docs examples.
+pub const DEFAULT_GROK_MODEL: &str = "grok-4.7";
+
+pub const MISSING_KEY_MESSAGE: &str =
+    "No xAI (Grok) API key saved yet. Open Settings and add your xAI API key; it is stored in the macOS Keychain.";
+
+#[derive(Debug, Deserialize)]
+pub struct ScoutInput {
+    #[serde(default)]
+    pub pillars: Vec<String>,
+    #[serde(default)]
+    pub queries: Vec<String>,
+    #[serde(default)]
+    pub hours_back: Option<i64>,
+    #[serde(default)]
+    pub handle: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PlanGenInput {
+    pub handle: String,
+    #[serde(default)]
+    pub start_followers: Option<i64>,
+    #[serde(default)]
+    pub target_followers: Option<i64>,
+    #[serde(default)]
+    pub target_days: Option<i64>,
+    #[serde(default)]
+    pub backstory: Option<String>,
+    #[serde(default)]
+    pub pillars: Vec<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Serialize, Default, PartialEq)]
+pub struct ScoutTopic {
+    pub title: String,
+    pub summary: String,
+    pub why_it_matters: String,
+}
+
+#[derive(Debug, Serialize, Default, PartialEq)]
+pub struct ScoutPost {
+    pub author: String,
+    pub handle: String,
+    pub url: String,
+    pub summary: String,
+    pub posted_at: Option<String>,
+    pub views: Option<i64>,
+    pub why_it_matters: String,
+    pub suggested_quote_angle: String,
+    pub suggested_original_angle: String,
+    pub lane: String,
+}
+
+#[derive(Debug, Serialize, Default)]
+pub struct ScoutResult {
+    pub topics: Vec<ScoutTopic>,
+    pub posts: Vec<ScoutPost>,
+    pub citations: Vec<String>,
+    pub model: String,
+    pub x_posts_fetched: Option<i64>,
+}
+
+#[derive(Debug, Serialize, Default)]
+pub struct AuditResult {
+    pub handle: String,
+    pub display_name: String,
+    pub followers: Option<i64>,
+    pub bio: String,
+    pub recent_themes: Vec<String>,
+    pub top_post: String,
+    pub top_post_url: String,
+    pub bottlenecks: Vec<String>,
+    pub strengths: Vec<String>,
+    pub summary: String,
+    pub citations: Vec<String>,
+    pub model: String,
+}
+
+#[derive(Debug, Serialize, Default)]
+pub struct MetricPost {
+    pub body: String,
+    pub url: String,
+    pub published_at: Option<String>,
+    pub views: Option<i64>,
+    pub likes: Option<i64>,
+    pub replies: Option<i64>,
+    pub reposts: Option<i64>,
+    pub bookmarks: Option<i64>,
+}
+
+#[derive(Debug, Serialize, Default)]
+pub struct MetricsResult {
+    pub handle: String,
+    pub followers: Option<i64>,
+    pub posts: Vec<MetricPost>,
+    pub citations: Vec<String>,
+    pub model: String,
+}
+
+fn s(v: &Value, key: &str) -> String {
+    match v.get(key) {
+        Some(Value::String(t)) => t.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn n(v: &Value, key: &str) -> Option<i64> {
+    match v.get(key) {
+        Some(Value::Number(x)) => x.as_i64().or_else(|| x.as_f64().map(|f| f.round() as i64)),
+        Some(Value::String(t)) => parse_count(t),
+        _ => None,
+    }
+}
+
+/// Parses "12.3K", "1,204", "2M" style counts that models sometimes return as strings.
+pub fn parse_count(t: &str) -> Option<i64> {
+    let t = t.trim().replace(',', "").to_lowercase();
+    if t.is_empty() {
+        return None;
+    }
+    let (num, mult) = if let Some(p) = t.strip_suffix('k') {
+        (p, 1_000.0)
+    } else if let Some(p) = t.strip_suffix('m') {
+        (p, 1_000_000.0)
+    } else {
+        (t.as_str(), 1.0)
+    };
+    num.trim().parse::<f64>().ok().map(|f| (f * mult).round() as i64)
+}
+
+fn strings(v: &Value, key: &str) -> Vec<String> {
+    v.get(key)
+        .and_then(|a| a.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| match x {
+                    Value::String(t) => Some(t.trim().to_string()),
+                    Value::Object(_) => {
+                        let t = s(x, "text");
+                        if t.is_empty() { None } else { Some(t) }
+                    }
+                    _ => None,
+                })
+                .filter(|t| !t.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn opt_str(t: String) -> Option<String> {
+    if t.is_empty() { None } else { Some(t) }
+}
+
+/// Collects assistant output text from a Responses API payload.
+pub fn extract_output_text(resp: &Value) -> Result<String, String> {
+    if let Some(t) = resp.get("output_text").and_then(|v| v.as_str()) {
+        if !t.trim().is_empty() {
+            return Ok(t.to_string());
+        }
+    }
+    let mut out = String::new();
+    if let Some(items) = resp.get("output").and_then(|v| v.as_array()) {
+        for item in items {
+            if item.get("type").and_then(|t| t.as_str()) != Some("message") {
+                continue;
+            }
+            if let Some(parts) = item.get("content").and_then(|c| c.as_array()) {
+                for p in parts {
+                    if p.get("type").and_then(|t| t.as_str()) == Some("output_text") {
+                        if let Some(t) = p.get("text").and_then(|t| t.as_str()) {
+                            out.push_str(t);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if out.trim().is_empty() {
+        if let Some(err) = resp.get("error").filter(|e| !e.is_null()) {
+            return Err(format!("xAI returned an error: {}", err.to_string().chars().take(300).collect::<String>()));
+        }
+        return Err("xAI response contained no output text".into());
+    }
+    Ok(out)
+}
+
+pub fn extract_citations(resp: &Value) -> Vec<String> {
+    resp.get("citations")
+        .and_then(|c| c.as_array())
+        .map(|a| a.iter().filter_map(|c| c.as_str().map(|s| s.to_string())).collect())
+        .unwrap_or_default()
+}
+
+/// Finds the first JSON object in model text, tolerating ```json fences and prose.
+pub fn extract_json_object(text: &str) -> Result<Value, String> {
+    let trimmed = text.trim();
+    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+        if v.is_object() {
+            return Ok(v);
+        }
+    }
+    let start = trimmed.find('{').ok_or("Grok did not return JSON")?;
+    let bytes = trimmed.as_bytes();
+    let mut depth = 0i32;
+    let mut in_str = false;
+    let mut esc = false;
+    for i in start..bytes.len() {
+        let c = bytes[i];
+        if in_str {
+            if esc {
+                esc = false;
+            } else if c == b'\\' {
+                esc = true;
+            } else if c == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match c {
+            b'"' => in_str = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    let slice = &trimmed[start..=i];
+                    return serde_json::from_str::<Value>(slice).map_err(|e| format!("could not parse Grok JSON: {e}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    Err("Grok returned incomplete JSON".into())
+}
+
+pub fn parse_scout(text: &str) -> Result<(Vec<ScoutTopic>, Vec<ScoutPost>), String> {
+    let v = extract_json_object(text)?;
+    let topics = v
+        .get("topics")
+        .and_then(|a| a.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|t| ScoutTopic { title: s(t, "title"), summary: s(t, "summary"), why_it_matters: s(t, "why_it_matters") })
+                .filter(|t| !t.title.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let posts = v
+        .get("posts")
+        .and_then(|a| a.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|p| {
+                    let mut handle = s(p, "handle");
+                    if !handle.is_empty() && !handle.starts_with('@') {
+                        handle = format!("@{handle}");
+                    }
+                    let sm = s(p, "summary");
+                    ScoutPost {
+                        author: s(p, "author"),
+                        handle,
+                        url: s(p, "url"),
+                        summary: if sm.is_empty() { s(p, "text") } else { sm },
+                        posted_at: opt_str(s(p, "posted_at")),
+                        views: n(p, "views"),
+                        why_it_matters: s(p, "why_it_matters"),
+                        suggested_quote_angle: s(p, "suggested_quote_angle"),
+                        suggested_original_angle: s(p, "suggested_original_angle"),
+                        lane: s(p, "lane"),
+                    }
+                })
+                .filter(|p| !p.summary.is_empty() || !p.url.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((topics, posts))
+}
+
+pub fn parse_audit(text: &str, handle: &str) -> Result<AuditResult, String> {
+    let v = extract_json_object(text)?;
+    let top = v.get("top_post").cloned().unwrap_or(Value::Null);
+    let (top_post, top_post_url) = match &top {
+        Value::Object(_) => (s(&top, "text"), s(&top, "url")),
+        Value::String(t) => (t.clone(), s(&v, "top_post_url")),
+        _ => (String::new(), String::new()),
+    };
+    let h = s(&v, "handle");
+    Ok(AuditResult {
+        handle: if h.is_empty() { handle.to_string() } else { h },
+        display_name: s(&v, "display_name"),
+        followers: n(&v, "followers"),
+        bio: s(&v, "bio"),
+        recent_themes: strings(&v, "recent_themes"),
+        top_post,
+        top_post_url,
+        bottlenecks: strings(&v, "bottlenecks"),
+        strengths: strings(&v, "strengths"),
+        summary: s(&v, "summary"),
+        ..Default::default()
+    })
+}
+
+pub fn parse_metrics(text: &str, handle: &str) -> Result<MetricsResult, String> {
+    let v = extract_json_object(text)?;
+    let posts = v
+        .get("posts")
+        .and_then(|a| a.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|p| MetricPost {
+                    body: s(p, "body"),
+                    url: s(p, "url"),
+                    published_at: opt_str(s(p, "published_at")),
+                    views: n(p, "views"),
+                    likes: n(p, "likes"),
+                    replies: n(p, "replies"),
+                    reposts: n(p, "reposts"),
+                    bookmarks: n(p, "bookmarks"),
+                })
+                .filter(|p| !p.body.is_empty() || !p.url.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(MetricsResult { handle: handle.to_string(), followers: n(&v, "followers"), posts, ..Default::default() })
+}
+
+fn clean_handle(h: &str) -> String {
+    h.trim().trim_start_matches('@').chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(15).collect()
+}
+
+fn day(offset_days: i64) -> String {
+    (chrono::Utc::now() + chrono::Duration::days(offset_days)).format("%Y-%m-%d").to_string()
+}
+
+/// Builds the Responses API request body for an X Search call.
+pub fn build_request(model: &str, system: &str, prompt: &str, from_date: Option<&str>, allowed_handles: &[String], max_turns: i64) -> Value {
+    let mut tool = json!({ "type": "x_search" });
+    if let Some(f) = from_date {
+        tool["from_date"] = json!(f);
+        // to_date is exclusive (00:00 UTC), so use tomorrow to include today.
+        tool["to_date"] = json!(day(1));
+    }
+    if !allowed_handles.is_empty() {
+        tool["allowed_x_handles"] = json!(allowed_handles.iter().take(20).collect::<Vec<_>>());
+    }
+    json!({
+        "model": model,
+        "store": false,
+        "input": [
+            { "role": "system", "content": system },
+            { "role": "user", "content": prompt }
+        ],
+        "tools": [tool],
+        "max_turns": max_turns
+    })
+}
+
+async fn call(key: &str, body: &Value) -> Result<Value, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(240))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client.post(RESPONSES_URL).bearer_auth(key).json(body).send().await.map_err(|e| format!("could not reach xAI: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let short: String = text.chars().take(300).collect();
+        return Err(match status.as_u16() {
+            401 | 403 => format!("xAI rejected the API key ({status}). Check the xAI key in Settings."),
+            429 => "xAI rate limit or quota reached (429). Try again in a minute.".to_string(),
+            _ => format!("xAI returned {status}: {short}"),
+        });
+    }
+    serde_json::from_str(&text).map_err(|e| format!("invalid JSON from xAI: {e}"))
+}
+
+fn model_of(m: &Option<String>) -> String {
+    m.clone().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| DEFAULT_GROK_MODEL.to_string())
+}
+
+const JSON_RULE: &str = "Reply with ONE JSON object only, no markdown fences, no commentary. Never invent posts, URLs, or numbers: only report what X Search actually returned, and use null when a number is unknown.";
+
+pub async fn scout(key: &str, input: ScoutInput) -> Result<ScoutResult, String> {
+    let hours = input.hours_back.unwrap_or(24).clamp(1, 24 * 14);
+    let from = day(-((hours + 23) / 24));
+    let model = model_of(&input.model);
+    let pillars = if input.pillars.is_empty() { "(none given; use the saved searches)".to_string() } else { input.pillars.join("; ") };
+    let queries = if input.queries.is_empty() { "(none)".to_string() } else { input.queries.join(" | ") };
+    let me = input
+        .handle
+        .as_deref()
+        .map(|h| format!("The creator is @{}, so suggest angles that fit their lived experience.", clean_handle(h)))
+        .unwrap_or_default();
+    let prompt = format!(
+        "Use X Search to find what is trending and climbing on X in the last {hours} hours for a creator in these content pillars: {pillars}.\n\
+         Helpful saved searches: {queries}.\n{me}\n\
+         Return JSON: {{\"topics\": [{{\"title\", \"summary\", \"why_it_matters\"}}] (3-6 items), \"posts\": [{{\"author\", \"handle\", \"url\" (https://x.com/<handle>/status/<id>), \"summary\" (what the post says), \"posted_at\" (ISO 8601 or null), \"views\" (number or null), \"why_it_matters\", \"suggested_quote_angle\" (a quote-tweet angle in the creator's voice), \"suggested_original_angle\", \"lane\" (pillar name)}}] (5-12 posts, prefer posts gaining traction fast and ideally only a few hours old)}}."
+    );
+    let body = build_request(&model, JSON_RULE, &prompt, Some(&from), &[], 4);
+    let resp = call(key, &body).await?;
+    let text = extract_output_text(&resp)?;
+    let (topics, posts) = parse_scout(&text)?;
+    Ok(ScoutResult {
+        topics,
+        posts,
+        citations: extract_citations(&resp),
+        model,
+        x_posts_fetched: resp["usage"]["server_side_tool_usage_details"]["x_posts_fetched"].as_i64(),
+    })
+}
+
+pub async fn audit(key: &str, handle: &str, model: Option<String>) -> Result<AuditResult, String> {
+    let h = clean_handle(handle);
+    if h.is_empty() {
+        return Err("enter an X handle to audit".into());
+    }
+    let model = model_of(&model);
+    let prompt = format!(
+        "Use X Search to audit the X account @{h}: its profile (display name, bio, follower count), the themes of its recent posts, its best-performing recent post, strengths, and the biggest bottlenecks holding back follower growth.\n\
+         Return JSON: {{\"handle\", \"display_name\", \"followers\" (number or null), \"bio\", \"recent_themes\": [string], \"top_post\": {{\"text\", \"url\"}}, \"strengths\": [string], \"bottlenecks\": [string], \"summary\"}}."
+    );
+    let body = build_request(&model, JSON_RULE, &prompt, Some(&day(-30)), &[], 4);
+    let resp = call(key, &body).await?;
+    let mut out = parse_audit(&extract_output_text(&resp)?, &h)?;
+    out.citations = extract_citations(&resp);
+    out.model = model;
+    Ok(out)
+}
+
+pub async fn refresh_metrics(key: &str, handle: &str, model: Option<String>) -> Result<MetricsResult, String> {
+    let h = clean_handle(handle);
+    if h.is_empty() {
+        return Err("enter an X handle to sync".into());
+    }
+    let model = model_of(&model);
+    let prompt = format!(
+        "Use X Search to list the most recent posts by @{h} from the last 14 days (original posts and quote posts), with their engagement, plus the account's current follower count.\n\
+         Return JSON: {{\"followers\" (number or null), \"posts\": [{{\"body\", \"url\", \"published_at\" (ISO 8601 or null), \"views\", \"likes\", \"replies\", \"reposts\", \"bookmarks\"}}]}}."
+    );
+    let body = build_request(&model, JSON_RULE, &prompt, Some(&day(-14)), std::slice::from_ref(&h), 4);
+    let resp = call(key, &body).await?;
+    let mut out = parse_metrics(&extract_output_text(&resp)?, &h)?;
+    out.citations = extract_citations(&resp);
+    out.model = model;
+    Ok(out)
+}
+
+/// Generates a structured growth plan bundle (perch.plan.v1 shape) from a live X audit.
+pub async fn generate_plan(key: &str, input: PlanGenInput) -> Result<Value, String> {
+    let h = clean_handle(&input.handle);
+    if h.is_empty() {
+        return Err("enter an X handle to build a plan for".into());
+    }
+    let days = input.target_days.unwrap_or(90).clamp(7, 3650);
+    let target = input.target_followers.unwrap_or(100_000);
+    let model = model_of(&input.model);
+    let weeks = ((days + 6) / 7).clamp(1, 52);
+    let start = input.start_followers.map(|f| format!(" (starting from {f} followers)")).unwrap_or_default();
+    let backstory = input.backstory.clone().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "(not provided; infer from the profile)".into());
+    let pillars = if input.pillars.is_empty() { "(not provided; propose them from the audit)".to_string() } else { input.pillars.join("; ") };
+    let prompt = format!(
+        "Use X Search to audit @{h} (profile, bio, recent posts, what performs best). Then build a {days}-day X growth plan to reach {target} followers{start}.\n\
+         Creator backstory: {backstory}\nPreferred content pillars: {pillars}\n\
+         Base the plan on proven X growth practice: standalone original posts over quote-tweets, strong first lines, no external links or hashtags in the main post (links go in the first reply), space posts about 4 hours apart, reply thoughtfully under bigger accounts, and double down on posts that beat the median by 5x.\n\
+         Return JSON exactly like: {{\"schema\": \"perch.plan.v1\", \"plan\": {{\"name\", \"handle\", \"start_date\" (YYYY-MM-DD, today), \"target_days\": {days}, \"start_followers\", \"target_followers\": {target}, \"daily_post_target\", \"daily_reply_cap\", \"backstory\", \"pillars\": [{{\"name\", \"description\"}}] (3-4), \"bios\": [string] (3 options, each <= 160 characters), \"pinned_posts\": [string] (3 pinned intro options, 4 short lines each), \"hooks\": [{{\"pillar\", \"text\"}}] (12 or more)}}, \"milestones\": [{{\"phase\", \"week_number\", \"title\", \"description\", \"target_followers\", \"done\": false, \"sort_order\"}}] ({weeks} weekly milestones across phases), \"voice_samples\": [], \"scout_queries\": [{{\"body\", \"lane\"}}] (4-6 X search queries)}}.\n\
+         Also include an \"audit\" object: {{\"summary\", \"bottlenecks\": [string]}}."
+    );
+    let body = build_request(&model, JSON_RULE, &prompt, Some(&day(-30)), &[], 5);
+    let resp = call(key, &body).await?;
+    let mut v = extract_json_object(&extract_output_text(&resp)?)?;
+    if v.get("plan").is_none() {
+        return Err("Grok did not return a plan object".into());
+    }
+    if v["plan"].get("handle").and_then(|x| x.as_str()).map(|x| x.trim().is_empty()).unwrap_or(true) {
+        v["plan"]["handle"] = json!(h);
+    }
+    if let Some(f) = input.start_followers {
+        v["plan"]["start_followers"] = json!(f);
+    }
+    v["plan"]["target_days"] = json!(days);
+    v["plan"]["target_followers"] = json!(target);
+    v["schema"] = json!(crate::plans::BUNDLE_SCHEMA);
+    let normalized = crate::plans::validate_bundle(&v)?;
+    let mut bundle = crate::plans::bundle_from_normalized(&normalized);
+    bundle["audit"] = v.get("audit").cloned().unwrap_or(Value::Null);
+    bundle["citations"] = json!(extract_citations(&resp));
+    bundle["model"] = json!(model);
+    Ok(bundle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_output_text_from_message_items() {
+        let resp = json!({
+            "output": [
+                {"type": "reasoning", "summary": []},
+                {"type": "custom_tool_call", "name": "x_keyword_search"},
+                {"type": "message", "role": "assistant", "content": [
+                    {"type": "output_text", "text": "{\"topics\": [],"},
+                    {"type": "output_text", "text": " \"posts\": []}"}
+                ]}
+            ],
+            "citations": ["https://x.com/a/status/1"]
+        });
+        assert_eq!(extract_output_text(&resp).unwrap(), "{\"topics\": [], \"posts\": []}");
+        assert_eq!(extract_citations(&resp), vec!["https://x.com/a/status/1"]);
+        assert!(extract_output_text(&json!({"output": []})).is_err());
+    }
+
+    #[test]
+    fn finds_json_inside_fences_and_prose() {
+        let v = extract_json_object("Here you go:\n```json\n{\"a\": \"brace } inside\", \"b\": {\"c\": 1}}\n```\nthanks").unwrap();
+        assert_eq!(v["b"]["c"], 1);
+        assert!(extract_json_object("no json here").is_err());
+        assert!(extract_json_object("{\"a\": ").is_err());
+    }
+
+    #[test]
+    fn parses_scout_posts_and_counts() {
+        let (topics, posts) = parse_scout(
+            "```json\n{\"topics\":[{\"title\":\"AI limits\",\"summary\":\"s\",\"why_it_matters\":\"w\"}],\"posts\":[{\"author\":\"A\",\"handle\":\"alice\",\"url\":\"https://x.com/alice/status/1\",\"summary\":\"post\",\"views\":\"12.3K\",\"suggested_quote_angle\":\"q\"},{\"author\":\"empty\"}]}\n```",
+        )
+        .unwrap();
+        assert_eq!(topics.len(), 1);
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].handle, "@alice");
+        assert_eq!(posts[0].views, Some(12300));
+    }
+
+    #[test]
+    fn parses_audit_and_metrics() {
+        let a = parse_audit(r#"{"followers":"3,328","recent_themes":["a","b"],"top_post":{"text":"hi","url":"u"},"bottlenecks":["x"]}"#, "bob").unwrap();
+        assert_eq!(a.handle, "bob");
+        assert_eq!(a.followers, Some(3328));
+        assert_eq!(a.top_post, "hi");
+        let m = parse_metrics(r#"{"followers": 3400, "posts": [{"body": "p", "views": 10, "published_at": "2026-12-24T10:00:00Z"}]}"#, "bob").unwrap();
+        assert_eq!(m.posts.len(), 1);
+        assert_eq!(m.posts[0].views, Some(10));
+    }
+
+    #[test]
+    fn request_uses_documented_x_search_shape() {
+        let b = build_request("grok-4.7", "sys", "hello", Some("2026-12-24"), &["JSDevlife".into()], 3);
+        assert_eq!(b["tools"][0]["type"], "x_search");
+        assert_eq!(b["tools"][0]["from_date"], "2026-12-24");
+        assert_eq!(b["tools"][0]["allowed_x_handles"][0], "JSDevlife");
+        assert_eq!(b["store"], false);
+        assert_eq!(b["input"][1]["content"], "hello");
+        let to = b["tools"][0]["to_date"].as_str().unwrap();
+        assert_eq!(to.len(), 10);
+    }
+
+    #[test]
+    fn cleans_handles() {
+        assert_eq!(clean_handle(" @JSDevlife! "), "JSDevlife");
+    }
+}

@@ -1,10 +1,12 @@
-import { useMemo, useState } from "react";
-import { ExternalLink, PenLine, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ExternalLink, PenLine, Plus, RefreshCw, Search, Sparkles, Trash2 } from "lucide-react";
 import { Card, Empty, Notice, errorMessage, fmtDate, fmtNum } from "../components/ui";
 import { useNow, useRows } from "../lib/hooks";
 import { fetchFeed, openExternal, upsertRow, xSearchUrl } from "../lib/storage";
 import { hoursSince, isExpired, isMovingTrain, viewsPerHour } from "../lib/spacing";
-import type { Draft, FeedItem, ScoutItem } from "../lib/types";
+import { activePlan, planPillars } from "../lib/plans";
+import { grokScoutX, listRows, type GrokScoutPost, type GrokScoutResult } from "../lib/storage";
+import type { Draft, FeedItem, GrowthPlan, ScoutItem } from "../lib/types";
 
 type Tab = "queries" | "feeds" | "train";
 
@@ -28,6 +30,12 @@ export function Scout({ onOpenStudio }: { onOpenStudio: () => void }) {
         ))}
       </div>
       {scout.error && <Notice tone="bad">{scout.error}</Notice>}
+      <LiveGrokScout
+        savedQueries={scout.rows.filter((r) => r.source === "query").map((r) => r.body)}
+        onSaved={() => void scout.reload()}
+        onOpenStudio={onOpenStudio}
+        onShowTrain={() => setTab("train")}
+      />
       {tab === "queries" && <Queries items={scout.rows.filter((r) => r.source === "query")} save={scout.save} remove={scout.remove} />}
       {tab === "feeds" && <Feeds items={scout.rows.filter((r) => r.source === "feed")} save={scout.save} remove={scout.remove} />}
       {tab === "train" && <MovingTrain items={scout.rows.filter((r) => r.source === "train")} save={scout.save} remove={scout.remove} onOpenStudio={onOpenStudio} />}
@@ -293,5 +301,167 @@ function MovingTrain({ items, save, remove, onOpenStudio }: { items: ScoutItem[]
         )}
       </Card>
     </div>
+  );
+}
+
+function LiveGrokScout({
+  savedQueries,
+  onSaved,
+  onOpenStudio,
+  onShowTrain,
+}: {
+  savedQueries: string[];
+  onSaved: () => void;
+  onOpenStudio: () => void;
+  onShowTrain: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<GrokScoutResult | null>(null);
+  const [hours, setHours] = useState(24);
+  const [added, setAdded] = useState<string | null>(null);
+  const [planInfo, setPlanInfo] = useState<string | null>(null);
+  const runRef = useRef<() => Promise<void>>(async () => {});
+
+  useEffect(() => {
+    const trigger = () => void runRef.current();
+    window.addEventListener("perch:run-grok-scout", trigger);
+    if (sessionStorage.getItem("perch:run-grok-scout") === "1") {
+      sessionStorage.removeItem("perch:run-grok-scout");
+      setTimeout(trigger, 0);
+    }
+    return () => window.removeEventListener("perch:run-grok-scout", trigger);
+  }, []);
+
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    setAdded(null);
+    try {
+      const plans = await listRows<GrowthPlan>("growth_plans");
+      const plan = activePlan(plans);
+      const pillars = planPillars(plan).map((p) => p.name);
+      setPlanInfo(plan ? `Using pillars from "${plan.name}"` : "No active plan: using saved queries only");
+      const res = await grokScoutX({ pillars, queries: savedQueries, hours_back: hours, handle: plan?.handle || null });
+      setResult(res);
+      // Insert real climbing posts straight into the Moving-Train inbox (skip duplicates by URL).
+      const existing = await listRows<ScoutItem>("scout_items");
+      let count = 0;
+      for (const p of res.posts) {
+        if (p.url && existing.some((e) => e.url === p.url)) continue;
+        const posted = p.posted_at && !Number.isNaN(new Date(p.posted_at).getTime()) ? new Date(p.posted_at).toISOString() : new Date().toISOString();
+        await upsertRow<ScoutItem>("scout_items", {
+          profile_id: 1,
+          source: "train",
+          url: p.url || null,
+          author: p.handle || p.author || null,
+          body: p.summary,
+          posted_at: posted,
+          views: p.views,
+          views_per_hour: viewsPerHour(p.views, posted),
+          lane: p.lane || null,
+          saved_at: new Date().toISOString(),
+        });
+        count++;
+      }
+      if (count) setAdded(`Added ${count} live post${count === 1 ? "" : "s"} to the Moving-Train inbox.`);
+      onSaved();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    runRef.current = run;
+  });
+
+  const toStudio = async (p: GrokScoutPost, mode: "quote" | "original") => {
+    const nowIso = new Date().toISOString();
+    const seed =
+      mode === "quote"
+        ? { source_url: p.url || null, context: (p.handle || p.author ? (p.handle || p.author) + ": " : "") + p.summary + (p.suggested_quote_angle ? "\n\nSuggested angle: " + p.suggested_quote_angle : ""), angle: "quote" }
+        : { body: p.suggested_original_angle || "", context: p.summary, angle: "standalone", source_url: null };
+    await upsertRow<Draft>("drafts", { body: seed.body ?? "", angle: seed.angle, status: "draft", source_url: seed.source_url, created_at: nowIso, updated_at: nowIso });
+    sessionStorage.setItem("perch:studio-seed", JSON.stringify(seed));
+    onOpenStudio();
+  };
+
+  return (
+    <Card
+      title={<span className="flex items-center gap-2"><Sparkles size={16} /> Live Grok X Scout</span>}
+      actions={
+        <>
+          <select className="input w-auto" value={hours} onChange={(e) => setHours(Number(e.target.value))} aria-label="Look back">
+            <option value={6}>Last 6h</option>
+            <option value={24}>Last 24h</option>
+            <option value={72}>Last 3 days</option>
+          </select>
+          <button className="btn btn-primary" disabled={busy} onClick={() => void run()}>
+            <Sparkles size={14} /> {busy ? "Searching X with Grok…" : "Run Live Grok X Scout"}
+          </button>
+        </>
+      }
+    >
+      <p className="muted text-[13px]">
+        Uses your xAI key (macOS Keychain) to call Grok with Live X Search. It searches your active plan's pillars plus your saved queries and drops climbing posts into the Moving-Train inbox.
+        {planInfo ? " " + planInfo + "." : ""}
+      </p>
+      {error && <div className="mt-2"><Notice tone="bad">{error}</Notice></div>}
+      {added && (
+        <div className="mt-2 flex items-center gap-2">
+          <Notice tone="ok">{added}</Notice>
+          <button className="btn" onClick={onShowTrain}>Open inbox</button>
+        </div>
+      )}
+      {result && (
+        <div className="mt-3 space-y-3">
+          {result.topics.length > 0 && (
+            <div>
+              <p className="label">Trending in your lanes</p>
+              <ul className="grid gap-2 md:grid-cols-2">
+                {result.topics.map((t, i) => (
+                  <li key={i} className="rounded-lg border p-2 text-[13px]" style={{ borderColor: "var(--border)" }}>
+                    <div className="font-medium">{t.title}</div>
+                    <p className="muted">{t.summary}</p>
+                    {t.why_it_matters && <p className="mt-1 text-[12px]">Why it matters: {t.why_it_matters}</p>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {result.posts.length > 0 && (
+            <div>
+              <p className="label">Climbing posts</p>
+              <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
+                {result.posts.map((p, i) => (
+                  <li key={i} className="py-2 text-[13px]" style={{ borderColor: "var(--border)" }}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">{p.handle || p.author}</span>
+                      {p.lane && <span className="chip">{p.lane}</span>}
+                      <span className="muted text-[12px]">{fmtNum(p.views)} views{p.posted_at ? " · " + fmtDate(p.posted_at) : ""}</span>
+                    </div>
+                    <p className="mt-1 whitespace-pre-wrap">{p.summary}</p>
+                    {p.why_it_matters && <p className="muted mt-1 text-[12px]">Why it matters: {p.why_it_matters}</p>}
+                    {p.suggested_quote_angle && <p className="mt-1 text-[12px]"><span className="muted">Quote angle:</span> {p.suggested_quote_angle}</p>}
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {p.url && (
+                        <button className="btn" onClick={() => void openExternal(p.url)}><ExternalLink size={14} /> Open</button>
+                      )}
+                      <button className="btn btn-primary" onClick={() => void toStudio(p, "quote")}><PenLine size={14} /> Draft Quote-Tweet</button>
+                      <button className="btn" onClick={() => void toStudio(p, "original")}><PenLine size={14} /> Turn into Original</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <p className="muted text-[12px]">
+            Model {result.model}{result.x_posts_fetched !== null ? ` · ${result.x_posts_fetched} X posts fetched` : ""}{result.citations.length ? ` · ${result.citations.length} citations` : ""}
+          </p>
+        </div>
+      )}
+    </Card>
   );
 }

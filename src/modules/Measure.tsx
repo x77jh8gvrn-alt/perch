@@ -1,17 +1,61 @@
 import { useMemo, useRef, useState } from "react";
-import { Download, Plus, Trash2, Wand2 } from "lucide-react";
+import { Download, Plus, Sparkles, Trash2, Wand2 } from "lucide-react";
 import { Card, Empty, Notice, fmtDate, fmtNum } from "../components/ui";
 import { useRows } from "../lib/hooks";
 import { downloadText, upsertRow } from "../lib/storage";
 import { detectV2Candidates, followerChange, followerSeries, medianViews, parseAnalyticsCsv, weekStart } from "../lib/analytics";
 import { localDay } from "../lib/spacing";
 import { buildReviewMarkdown } from "../lib/review";
-import type { BatchReview, DailyMetric, Draft, PublishedPost, Verdict } from "../lib/types";
+import { activePlan, targetCurve } from "../lib/plans";
+import { grokRefreshMetrics } from "../lib/storage";
+import type { BatchReview, DailyMetric, Draft, GrowthPlan, Profile, PublishedPost, Verdict } from "../lib/types";
 
 export function Measure({ onOpenStudio }: { onOpenStudio: () => void }) {
   const posts = useRows<PublishedPost>("published_posts");
   const daily = useRows<DailyMetric>("daily_metrics");
   const reviews = useRows<BatchReview>("batch_reviews");
+  const plans = useRows<GrowthPlan>("growth_plans");
+  const profiles = useRows<Profile>("profiles");
+  const plan = activePlan(plans.rows);
+  const target = useMemo(() => (plan ? targetCurve(plan) : []), [plan]);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+
+  const syncWithGrok = async () => {
+    const handle = plan?.handle || profiles.rows[0]?.handle || "";
+    if (!handle) return setSyncMsg({ tone: "bad", text: "Set your X handle in Studio or create a plan first." });
+    setSyncing(true);
+    setSyncMsg(null);
+    try {
+      const res = await grokRefreshMetrics(handle);
+      let added = 0;
+      let updated = 0;
+      for (const p of res.posts) {
+        const id = p.url.match(/status\/(\d+)/)?.[1] ?? null;
+        const published = p.published_at && !Number.isNaN(new Date(p.published_at).getTime()) ? new Date(p.published_at).toISOString() : null;
+        const existing = posts.rows.find((x) => (id && x.x_post_id === id) || (!id && p.body && x.body === p.body));
+        const metrics = { views: p.views, likes: p.likes, replies: p.replies, reposts: p.reposts, bookmarks: p.bookmarks };
+        if (existing) {
+          await posts.save({ id: existing.id, ...metrics, ...(id && !existing.x_post_id ? { x_post_id: id } : {}) });
+          updated++;
+        } else {
+          await posts.save({ body: p.body, x_post_id: id, published_at: published ?? new Date().toISOString(), ...metrics, is_v2_candidate: 0 });
+          added++;
+        }
+      }
+      if (res.followers !== null) {
+        const today = localDay();
+        const row = daily.rows.find((d) => d.day === today);
+        if (row) await daily.save({ id: row.id, followers: res.followers });
+        else await daily.save({ profile_id: 1, day: today, followers: res.followers, replies_sent: 0, originals_posted: 0 });
+      }
+      setSyncMsg({ tone: "ok", text: `Grok synced ${added} new and ${updated} existing posts${res.followers !== null ? `, followers ${res.followers.toLocaleString()}` : ""}. Numbers come from Live X Search, so double-check anything that looks off.` });
+    } catch (e) {
+      setSyncMsg({ tone: "bad", text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setSyncing(false);
+    }
+  };
   const fileRef = useRef<HTMLInputElement>(null);
   const [importMsg, setImportMsg] = useState<string | null>(null);
 
@@ -81,8 +125,21 @@ export function Measure({ onOpenStudio }: { onOpenStudio: () => void }) {
   return (
     <div className="space-y-4">
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <Card title="Follower growth">
-          <FollowerChart points={series} />
+        <Card
+          title="Follower growth"
+          actions={
+            <button className="btn" disabled={syncing} onClick={() => void syncWithGrok()}>
+              <Sparkles size={14} /> {syncing ? "Syncing…" : "Sync Recent Posts with Grok"}
+            </button>
+          }
+        >
+          {syncMsg && <div className="mb-2"><Notice tone={syncMsg.tone}>{syncMsg.text}</Notice></div>}
+          <FollowerChart points={series} target={target} />
+          {plan && (
+            <p className="muted mt-1 text-[12px]">
+              <span style={{ color: "var(--accent)" }}>━</span> Actual · <span style={{ color: "var(--warn)" }}>┄</span> Target curve for {plan.name} ({plan.start_followers.toLocaleString()} → {plan.target_followers.toLocaleString()} over {plan.target_days} days)
+            </p>
+          )}
         </Card>
         <div className="space-y-4">
           <Card title="Snapshot">
@@ -188,30 +245,38 @@ export function Measure({ onOpenStudio }: { onOpenStudio: () => void }) {
   );
 }
 
-function FollowerChart({ points }: { points: { day: string; followers: number }[] }) {
-  if (points.length === 0) return <Empty>Log follower counts to see your growth curve.</Empty>;
+function FollowerChart({ points, target = [] }: { points: { day: string; followers: number }[]; target?: { day: string; followers: number }[] }) {
+  if (points.length === 0 && target.length === 0) return <Empty>Log follower counts to see your growth curve.</Empty>;
   const W = 640;
   const H = 220;
-  const pad = 36;
-  const xs = points.map((_, i) => pad + (points.length === 1 ? (W - 2 * pad) / 2 : (i * (W - 2 * pad)) / (points.length - 1)));
-  const min = Math.min(...points.map((p) => p.followers));
-  const max = Math.max(...points.map((p) => p.followers));
+  const pad = 44;
+  const t = (day: string) => new Date(day + "T00:00:00").getTime();
+  const allDays = [...points.map((p) => p.day), ...target.map((p) => p.day)].map(t).filter((n) => !Number.isNaN(n));
+  const minT = Math.min(...allDays);
+  const maxT = Math.max(...allDays);
+  const x = (day: string) => {
+    if (maxT === minT) return W / 2;
+    return pad + ((t(day) - minT) / (maxT - minT)) * (W - 2 * pad);
+  };
+  const values = [...points.map((p) => p.followers), ...target.map((p) => p.followers)];
+  const min = Math.min(...values);
+  const max = Math.max(...values);
   const span = Math.max(1, max - min);
-  const ys = points.map((p) => H - pad - ((p.followers - min) / span) * (H - 2 * pad));
-  const path = xs.map((x, i) => (i ? "L" : "M") + x.toFixed(1) + " " + ys[i].toFixed(1)).join(" ");
+  const y = (f: number) => H - pad - ((f - min) / span) * (H - 2 * pad);
+  const line = (pts: { day: string; followers: number }[]) => pts.map((p, i) => (i ? "L" : "M") + x(p.day).toFixed(1) + " " + y(p.followers).toFixed(1)).join(" ");
+  const labelDays = target.length ? [target[0], target[target.length - 1]] : points.length ? [points[0], points[points.length - 1]] : [];
   return (
     <svg viewBox={"0 0 " + W + " " + H} className="w-full" role="img" aria-label="Follower growth curve">
       <line x1={pad} x2={W - pad} y1={H - pad} y2={H - pad} stroke="var(--border)" />
       <text x={4} y={pad} fontSize={11} fill="var(--muted)">{max.toLocaleString()}</text>
       <text x={4} y={H - pad} fontSize={11} fill="var(--muted)">{min.toLocaleString()}</text>
-      <path d={path} fill="none" stroke="var(--accent)" strokeWidth={2.5} />
-      {xs.map((x, i) => (
-        <g key={points[i].day}>
-          <circle cx={x} cy={ys[i]} r={4} fill="var(--accent)" />
-          {(points.length <= 10 || i === 0 || i === points.length - 1) && (
-            <text x={x} y={H - pad + 16} fontSize={10} textAnchor="middle" fill="var(--muted)">{points[i].day.slice(5)}</text>
-          )}
-        </g>
+      {target.length > 1 && <path d={line(target)} fill="none" stroke="var(--warn)" strokeWidth={2} strokeDasharray="6 5" />}
+      {points.length > 0 && <path d={line(points)} fill="none" stroke="var(--accent)" strokeWidth={2.5} />}
+      {points.map((p) => (
+        <circle key={p.day} cx={x(p.day)} cy={y(p.followers)} r={4} fill="var(--accent)" />
+      ))}
+      {labelDays.map((p, i) => (
+        <text key={p.day + i} x={x(p.day)} y={H - pad + 16} fontSize={10} textAnchor={i === 0 ? "start" : "end"} fill="var(--muted)">{p.day.slice(5)}</text>
       ))}
     </svg>
   );

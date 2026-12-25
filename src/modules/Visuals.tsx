@@ -4,17 +4,21 @@ import { Card, Notice } from "../components/ui";
 import { useRows } from "../lib/hooks";
 import type { Profile } from "../lib/types";
 
-type Template = "contrast" | "timeline" | "bars" | "stat";
+type Template = "contrast" | "timeline" | "bars" | "stat" | "beforeafter";
+export type Aspect = "16:9" | "4:5";
 
 const TEMPLATES: [Template, string][] = [
   ["contrast", "2-Column Contrast Card"],
   ["timeline", "Timeline / Journey Card"],
   ["bars", "Bar Comparison Chart"],
   ["stat", "Punchy Stat / Quote Card"],
+  ["beforeafter", "Before / After Contrast Card"],
 ];
 
-const W = 1200;
-const H = 675;
+const SIZES: Record<Aspect, { w: number; h: number }> = {
+  "16:9": { w: 1200, h: 675 },
+  "4:5": { w: 900, h: 1125 },
+};
 const SCALE = 2;
 
 interface Theme {
@@ -54,7 +58,9 @@ export function drawCard(
   itemsText: string,
   footer: string,
   theme: Theme,
+  aspect: Aspect = "16:9",
 ) {
+  const { w: W, h: H } = SIZES[aspect] ?? SIZES["16:9"];
   canvas.width = W * SCALE;
   canvas.height = H * SCALE;
   const ctx = canvas.getContext("2d");
@@ -158,6 +164,55 @@ export function drawCard(
       ctx.font = "600 26px " + FONT;
       ctx.fillText(r.raw, 70 + labelW + Math.max(4, (r.value / max) * barMax) + 16, y + step * 0.55);
     });
+  } else if (template === "beforeafter") {
+    // Stacked layout on 4:5, side-by-side on 16:9. Format: "## Before" / lines / "## After" / lines.
+    const sides: { head: string; lines: string[] }[] = [
+      { head: "Before", lines: [] },
+      { head: "After", lines: [] },
+    ];
+    let side = 0;
+    let seen = 0;
+    for (const it of items) {
+      if (it.startsWith("##")) {
+        side = seen === 0 ? 0 : 1;
+        seen++;
+        sides[side].head = it.replace(/^##\s*/, "");
+      } else sides[side].lines.push(it.replace(/^[-•]\s*/, ""));
+    }
+    const stacked = H > W;
+    const gap = 28;
+    const availH = H - top - 90;
+    sides.forEach((sd, i) => {
+      const boxW = stacked ? W - 140 : (W - 140 - gap) / 2;
+      const boxH = stacked ? (availH - gap) / 2 : availH;
+      const x = stacked ? 70 : 70 + i * (boxW + gap);
+      const y = stacked ? top + i * (boxH + gap) : top;
+      ctx.globalAlpha = i === 0 ? 0.07 : 0.18;
+      ctx.fillStyle = i === 0 ? theme.fg : theme.accent;
+      roundRect(ctx, x, y, boxW, boxH, 22);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.textAlign = "left";
+      ctx.fillStyle = i === 0 ? theme.fg : theme.accent;
+      ctx.font = "800 36px " + FONT;
+      ctx.fillText((i === 0 ? "◀ " : "▶ ") + sd.head, x + 32, y + 58);
+      ctx.fillStyle = theme.fg;
+      ctx.font = "400 28px " + FONT;
+      let ly = y + 112;
+      for (const l of sd.lines) {
+        if (ly > y + boxH - 20) break;
+        const wrapped = wrap(ctx, l, boxW - 96);
+        ctx.fillText("•", x + 32, ly);
+        drawLines(ctx, wrapped, x + 60, ly, 36);
+        ly += wrapped.length * 36 + 14;
+      }
+    });
+    if (!stacked) {
+      ctx.fillStyle = theme.accent;
+      ctx.font = "800 44px " + FONT;
+      ctx.textAlign = "center";
+      ctx.fillText("→", W / 2, top + availH / 2 + 14);
+    }
   } else {
     const stat = items[0] ?? "";
     const caption = items.slice(1).join("\n");
@@ -196,6 +251,7 @@ const DEFAULT_ITEMS: Record<Template, string> = {
   timeline: "Year 1 | First stop\nYear 2 | Second stop\nYear 3 | Third stop",
   bars: "Option A | 120\nOption B | 80\nOption C | 45",
   stat: "10x\nA short caption that explains the number",
+  beforeafter: "## Before: Day 1\n- 3,300 followers\n- 89% quote-tweets\n- Median 84 views\n## After: Day 30\n- Standalone originals\n- Evening posting window\n- Pinned intro live",
 };
 
 const HINTS: Record<Template, string> = {
@@ -203,6 +259,7 @@ const HINTS: Record<Template, string> = {
   timeline: "One entry per line: label | description.",
   bars: "One bar per line: label | value.",
   stat: "First line is the big stat or quote, the rest is the caption.",
+  beforeafter: "Start each half with ## Heading (e.g. ## Before: Day 1), then one point per line starting with -.",
 };
 
 export function Visuals() {
@@ -214,18 +271,19 @@ export function Visuals() {
   const [footer, setFooter] = useState("");
   const [theme, setTheme] = useState<Theme>({ bg: "#0b0f14", fg: "#f5f5f7", accent: "#4da3ff" });
   const [saved, setSaved] = useState<string | null>(null);
+  const [aspect, setAspect] = useState<Aspect>("16:9");
 
   const handle = profiles.rows[0]?.handle;
   const footerText = footer || (handle ? (handle.startsWith("@") ? handle : "@" + handle) : "");
 
   useEffect(() => {
-    if (canvasRef.current) drawCard(canvasRef.current, template, title, items, footerText, theme);
-  }, [template, title, items, footerText, theme]);
+    if (canvasRef.current) drawCard(canvasRef.current, template, title, items, footerText, theme, aspect);
+  }, [template, title, items, footerText, theme, aspect]);
 
   const exportPng = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    drawCard(canvas, template, title, items, footerText, theme);
+    drawCard(canvas, template, title, items, footerText, theme, aspect);
     canvas.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
@@ -289,14 +347,21 @@ export function Visuals() {
           <button className="btn" onClick={() => setTheme({ bg: "#0b0f14", fg: "#f5f5f7", accent: "#4da3ff" })}>Dark</button>
           <button className="btn" onClick={() => setTheme({ bg: "#faf9f6", fg: "#1d1d1f", accent: "#c2410c" })}>Light</button>
         </div>
+        <div className="mb-3">
+          <span className="label">Aspect ratio</span>
+          <div className="flex gap-2">
+            <button className={"chip " + (aspect === "16:9" ? "chip-active" : "")} onClick={() => setAspect("16:9")}>16:9 · 2400×1350</button>
+            <button className={"chip " + (aspect === "4:5" ? "chip-active" : "")} onClick={() => setAspect("4:5")}>4:5 · 1800×2250 (mobile)</button>
+          </div>
+        </div>
         <button className="btn btn-primary" onClick={exportPng}>
-          <Download size={14} /> Export 2x PNG
+          <Download size={14} /> Export 2x PNG ({aspect === "16:9" ? "2400×1350" : "1800×2250"})
         </button>
         {saved && <div className="mt-3"><Notice tone="ok">{saved}</Notice></div>}
       </Card>
       <Card title="Preview">
-        <canvas ref={canvasRef} className="w-full rounded-lg border" style={{ borderColor: "var(--border)", aspectRatio: "16 / 9" }} />
-        <p className="muted mt-2 text-[12px]">Exports at 2400×1350 (2x of 1200×675), rendered locally.</p>
+        <canvas ref={canvasRef} className="w-full rounded-lg border" style={{ borderColor: "var(--border)", aspectRatio: aspect === "16:9" ? "16 / 9" : "4 / 5", maxWidth: aspect === "4:5" ? 520 : undefined, margin: "0 auto" }} />
+        <p className="muted mt-2 text-[12px]">{aspect === "16:9" ? "Exports at 2400×1350 (2x of 1200×675)" : "Exports at 1800×2250 (2x of 900×1125), optimized for the mobile timeline"}, rendered locally.</p>
       </Card>
     </div>
   );

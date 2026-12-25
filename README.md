@@ -2,36 +2,56 @@
 
 Local-first, open-source native macOS X Creator Command Center.
 
-Perch runs a five-step creator pipeline on your Mac: **Scout → Studio → Visuals → Rhythm & Queue → Measure**. It is built with Tauri 2, Rust, React 19, TypeScript, and SQLite. There is no backend and no telemetry. Your drafts, metrics, and API keys stay on your machine.
+Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Studio → Visuals → Rhythm & Queue → Measure**. Everything is organized around one follower goal, such as 100k followers in 90 days. It is built with Tauri 2, Rust, React 19, TypeScript, and SQLite. There is no backend and no telemetry. Your drafts, metrics, and API keys stay on your machine.
 
 ## Features
+
+### 00 Plan (home)
+- Goal dashboard: Day X of N, follower progress from current to target, required vs. actual daily net pace, the linear target for today, and Today's Plan checklist (originals vs. daily target, 4-hour spacing, reply cap, this week's milestone).
+- **Plan builder** for any creator: handle, starting followers, target, days, backstory, and niche pillars. Create it manually or click **Generate 90-Day Plan with Grok (Live X Audit)**, which audits the handle through Grok Live X Search and drafts phases, weekly milestones, pillars, bios, pinned intros, and hooks.
+- Phased roadmap with checkable weekly milestones saved in SQLite.
+- Pillars and hook bank, filterable by pillar, with **Open in Studio**.
+- **Profile Lab**: compare and edit bio drafts with a live 160-character counter, plus pinned 4-liner drafts.
+- **Import / export plan JSON** (`perch.plan.v1`) from a file or pasted JSON. Imports bring in the plan, milestones, pillars, hooks, voice samples, and saved Scout queries. Plan files never contain API keys.
+
+### Grok Live X Search (`x_search`)
+- One xAI API key (stored in the macOS Keychain) powers live X data through the xAI Responses API with the `x_search` tool. No paid X API tier is needed.
+- Used by Live Grok Scout, handle audits, plan generation, and **Sync Recent Posts with Grok** in Measure.
 
 ### 01 Scout
 - Saved X search queries with one-click open in X search.
 - RSS and Atom feed reader that fetches real headlines.
 - Moving-Train inbox for climbing posts under 2 hours old, ranked by views per hour, with **Draft Quote-Tweet in Studio**.
+- **Run Live Grok X Scout**: Grok Live X Search across your active plan's pillars and saved queries. Real climbing posts land in the inbox with **Draft Quote-Tweet** and **Turn into Original**.
 
 ### 02 Studio
 - Voice Profile built from your own top posts.
 - **5 Hooks → Pick 1** workbench and **1 Idea = 5 Posts** splitter, manual or with your own AI key.
+- Pillar selector synced from your plan, **Insert Hook from Plan**, a **First-reply link companion** field (links stay out of the main post), and **Flatten Thread → Standalone Post**.
 - Live **Maxim Pre-Flight Scorer**: character count, line-break rhythm, no hashtags, no links in the main post, 4-hour spacing, and opening-hook strength.
 
 ### 03 Visuals
-- Four templates: 2-Column Contrast Card, Timeline / Journey Card, Bar Comparison Chart, and Punchy Stat / Quote Card.
+- Five templates: 2-Column Contrast Card, Timeline / Journey Card, Bar Comparison Chart, Punchy Stat / Quote Card, and Before / After Contrast Card.
+- Aspect-ratio toggle: 16:9 (2400×1350) or 4:5 mobile-optimized (1800×2250).
 - Live colors, title, items, and footer handle.
-- Real 2x PNG export (2400×1350) through HTML Canvas.
+- Real 2x PNG export through HTML Canvas.
 
 ### 04 Rhythm & Queue
 - Draft queue filtered by Draft, Ready, and Published, with Copy and Open X Composer. Perch never posts for you.
 - **4-hour Spacing Guard** with the time left until the next safe window.
 - **2-hour Audition Window** countdown that starts when you mark a post published, plus a native notification.
-- **Daily reply cap (<80/day)** meter and a "Why?" reply queue.
+- **Daily reply cap** meter (from your plan, default <80/day) and a "Why?" reply queue.
+- **Today's Plan Progress** bar comparing today's originals with the plan's daily post target.
 
 ### 05 Measure
 - Follower and post performance log, manual entry or X analytics CSV import.
-- Follower growth curve and median views.
+- Follower growth curve with the active plan's **target follower curve** overlaid, plus median views.
+- **Sync Recent Posts with Grok** pulls recent posts, engagement, and follower count through Live X Search.
 - **5x-Median V2 Rule** detector with **Create Same-Day V2**.
 - **Sunday Batch Review** (Repeat / Fix / Stop) saved locally, with Markdown export.
+
+### Command palette
+- Press **⌘K** to jump to any tab, create a draft, run Live Grok Scout, import a plan, or export a plan or full backup.
 
 ### Settings
 - Bring your own key: xAI / Grok, OpenAI, Anthropic, or local Ollama.
@@ -80,25 +100,27 @@ cd src-tauri && cargo test
 
 On macOS the SQLite database lives at `~/Library/Application Support/com.perch.app/perch.db`.
 
-Tables: `profiles`, `voice_samples`, `scout_items`, `drafts`, `published_posts`, `daily_metrics`, `batch_reviews`.
+Tables: `profiles`, `voice_samples`, `scout_items`, `drafts`, `published_posts`, `daily_metrics`, `batch_reviews`, `growth_plans`, `plan_milestones`. The v0.2 migration only adds tables, so existing v0.1 databases keep their data.
 
 ## Project layout
 
 ```
 src/                 React UI
   lib/               scorer, spacing, analytics, storage bridge
-  modules/           Scout, Studio, Visuals, Rhythm, Measure, Settings
+  modules/           Plan, Scout, Studio, Visuals, Rhythm, Measure, Settings, Command palette
 src-tauri/           Rust core
   migrations/        SQLite schema
   src/db.rs          SQLite access
   src/secrets.rs     Keychain storage
   src/feeds.rs       RSS / Atom fetching and parsing
   src/ai.rs          BYOK provider adapters
+  src/grok.rs        Grok Live X Search (xAI Responses API + x_search)
+  src/plans.rs       Growth plan import/export bundles
 ```
 
 ## Roadmap
 
-- **v0.2:** X API OAuth2 PKCE sign-in and automatic post and metrics sync.
+- **v0.3:** Optional X API OAuth2 PKCE sign-in for exact metrics, and signed builds.
 - **v1.0:** Signed and notarized Universal DMG and a Homebrew Cask.
 
 ## License

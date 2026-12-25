@@ -113,12 +113,13 @@ export function localDay(d: Date = new Date()): string {
   return y + "-" + m + "-" + day;
 }
 
-export function replyCapStatus(repliesSent: number): { remaining: number; ratio: number; overCap: boolean; nearCap: boolean } {
-  const remaining = Math.max(0, REPLY_CAP - repliesSent);
+export function replyCapStatus(repliesSent: number, cap: number = REPLY_CAP): { remaining: number; ratio: number; overCap: boolean; nearCap: boolean } {
+  const limit = cap > 0 ? cap : REPLY_CAP;
+  const remaining = Math.max(0, limit - repliesSent);
   return {
     remaining,
-    ratio: Math.min(1, repliesSent / REPLY_CAP),
-    overCap: repliesSent >= REPLY_CAP,
-    nearCap: repliesSent >= REPLY_CAP * 0.8 && repliesSent < REPLY_CAP,
+    ratio: Math.min(1, repliesSent / limit),
+    overCap: repliesSent >= limit,
+    nearCap: repliesSent >= limit * 0.8 && repliesSent < limit,
   };
 }

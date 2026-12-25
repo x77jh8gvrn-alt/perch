@@ -1,6 +1,8 @@
 mod ai;
 mod db;
 mod feeds;
+mod grok;
+mod plans;
 mod secrets;
 
 use db::Db;
@@ -71,6 +73,116 @@ async fn ai_generate(request: ai::GenerateRequest) -> Result<ai::GenerateRespons
     ai::generate(request, key).await
 }
 
+
+fn xai_key() -> Result<String, String> {
+    match secrets::get("xai")? {
+        Some(k) if !k.trim().is_empty() => Ok(k),
+        _ => Err(grok::MISSING_KEY_MESSAGE.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn grok_scout_x(input: grok::ScoutInput) -> Result<grok::ScoutResult, String> {
+    grok::scout(&xai_key()?, input).await
+}
+
+#[tauri::command]
+async fn grok_audit_handle(handle: String, model: Option<String>) -> Result<grok::AuditResult, String> {
+    grok::audit(&xai_key()?, &handle, model).await
+}
+
+#[tauri::command]
+async fn grok_generate_plan(input: grok::PlanGenInput) -> Result<Value, String> {
+    grok::generate_plan(&xai_key()?, input).await
+}
+
+#[tauri::command]
+async fn grok_refresh_metrics(handle: String, model: Option<String>) -> Result<grok::MetricsResult, String> {
+    grok::refresh_metrics(&xai_key()?, &handle, model).await
+}
+
+// ---- Growth plan CRUD (growth_plans, plan_milestones) ----
+
+#[tauri::command]
+fn plan_list(state: State<'_, Db>) -> Result<Vec<Value>, String> {
+    db::list(&*lock(&state)?, "growth_plans")
+}
+
+#[tauri::command]
+fn plan_get(state: State<'_, Db>, id: i64) -> Result<Option<Value>, String> {
+    db::get(&*lock(&state)?, "growth_plans", id)
+}
+
+/// Creates or updates a plan. When `is_active` is truthy, all other plans are deactivated.
+#[tauri::command]
+fn plan_save(state: State<'_, Db>, plan: Map<String, Value>) -> Result<Value, String> {
+    let conn = lock(&state)?;
+    let mut row = plan;
+    let ts = chrono::Utc::now().to_rfc3339();
+    let is_new = row.get("id").and_then(|v| v.as_i64()).filter(|i| *i > 0).is_none();
+    if is_new {
+        row.entry("created_at").or_insert(Value::String(ts.clone()));
+        row.entry("start_date").or_insert(Value::String(chrono::Local::now().format("%Y-%m-%d").to_string()));
+    }
+    row.insert("updated_at".into(), Value::String(ts));
+    let activate = matches!(row.get("is_active"), Some(Value::Bool(true))) || row.get("is_active").and_then(|v| v.as_i64()) == Some(1);
+    let saved = db::upsert(&conn, "growth_plans", &row)?;
+    if activate {
+        if let Some(id) = saved["id"].as_i64() {
+            plans::set_active(&conn, id)?;
+        }
+        return db::get(&conn, "growth_plans", saved["id"].as_i64().unwrap_or(0))?.ok_or("plan vanished".into());
+    }
+    Ok(saved)
+}
+
+#[tauri::command]
+fn plan_delete(state: State<'_, Db>, id: i64) -> Result<(), String> {
+    db::delete(&*lock(&state)?, "growth_plans", id)
+}
+
+#[tauri::command]
+fn plan_set_active(state: State<'_, Db>, id: i64) -> Result<(), String> {
+    plans::set_active(&*lock(&state)?, id)
+}
+
+#[tauri::command]
+fn milestone_list(state: State<'_, Db>, plan_id: Option<i64>) -> Result<Vec<Value>, String> {
+    let rows = db::list(&*lock(&state)?, "plan_milestones")?;
+    Ok(match plan_id {
+        Some(pid) => rows.into_iter().filter(|m| m["plan_id"].as_i64() == Some(pid)).collect(),
+        None => rows,
+    })
+}
+
+#[tauri::command]
+fn milestone_save(state: State<'_, Db>, milestone: Map<String, Value>) -> Result<Value, String> {
+    db::upsert(&*lock(&state)?, "plan_milestones", &milestone)
+}
+
+#[tauri::command]
+fn milestone_delete(state: State<'_, Db>, id: i64) -> Result<(), String> {
+    db::delete(&*lock(&state)?, "plan_milestones", id)
+}
+
+/// Imports a perch.plan.v1 bundle (JSON string or object) as the new active plan.
+#[tauri::command]
+fn import_plan_bundle(state: State<'_, Db>, bundle: Value) -> Result<Value, String> {
+    plans::import_bundle(&*lock(&state)?, &bundle)
+}
+
+/// Validates a bundle without saving it.
+#[tauri::command]
+fn validate_plan_bundle(bundle: Value) -> Result<Value, String> {
+    let b = plans::validate_bundle(&bundle)?;
+    Ok(plans::bundle_from_normalized(&b))
+}
+
+#[tauri::command]
+fn export_plan_bundle(state: State<'_, Db>, plan_id: Option<i64>) -> Result<Value, String> {
+    plans::export_bundle(&*lock(&state)?, plan_id)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -93,7 +205,22 @@ pub fn run() {
             secret_exists,
             secret_delete,
             fetch_feed,
-            ai_generate
+            ai_generate,
+            grok_scout_x,
+            grok_audit_handle,
+            grok_generate_plan,
+            grok_refresh_metrics,
+            plan_list,
+            plan_get,
+            plan_save,
+            plan_delete,
+            plan_set_active,
+            milestone_list,
+            milestone_save,
+            milestone_delete,
+            import_plan_bundle,
+            validate_plan_bundle,
+            export_plan_bundle
         ])
         .run(tauri::generate_context!())
         .expect("error while running Perch");
