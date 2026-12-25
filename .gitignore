@@ -28,3 +28,7 @@ pnpm-debug.log*
 .idea
 .DS_Store
 *.sw?
+
+# Updater signing keys
+*.key
+*.key.pub

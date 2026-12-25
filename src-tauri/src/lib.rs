@@ -33,6 +33,15 @@ fn db_delete(state: State<'_, Db>, table: String, id: i64) -> Result<(), String>
     db::delete(&conn, &table, id)
 }
 
+/// Prepares user data for an in-app update: checkpoints the SQLite WAL so every
+/// committed write is in perch.db before the updater replaces the bundle and relaunches.
+/// Only touches files in the app data directory, never the app bundle.
+#[tauri::command]
+fn prepare_for_update(state: State<'_, Db>) -> Result<(), String> {
+    let conn = lock(&state)?;
+    db::checkpoint(&conn).map(|_| ())
+}
+
 #[tauri::command]
 fn db_export(state: State<'_, Db>) -> Result<Value, String> {
     let conn = lock(&state)?;
@@ -240,6 +249,7 @@ pub fn run() {
             db_delete,
             db_export,
             db_path,
+            prepare_for_update,
             secret_set,
             secret_exists,
             secret_delete,

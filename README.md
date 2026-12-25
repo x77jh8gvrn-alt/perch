@@ -112,11 +112,15 @@ pnpm dev
 
 Starting with **v0.3.0**, Perch updates itself in one click:
 
-- Perch quietly checks [GitHub Releases](https://github.com/x77jh8gvrn-alt/perch/releases) on launch (`releases/latest/download/latest.json`).
-- When a newer version exists, an **Update vX.Y.Z available** button appears in the sidebar footer.
-- Open **Settings → App updates** (or run **Check for Updates** from the ⌘K command palette) and click **Download & Restart**. Perch downloads the signed update, verifies its signature, installs it, and relaunches.
+- Perch checks [GitHub Releases](https://github.com/x77jh8gvrn-alt/perch/releases) (`releases/latest/download/latest.json`) 3 seconds after launch, when the window regains focus (at most every 30 minutes), and every 3 hours.
+- When a newer version exists, Perch sends a native macOS notification and opens a small **Update available** modal with **Update now** and **Not now**, plus a note that all data stays safe. An **Update vX.Y.Z available** button also appears in the sidebar footer.
+- Open **Settings → App updates** (or run **Check for Updates** from the ⌘K command palette) to open the same modal, then click **Update now**. Perch checkpoints its database, downloads the signed update, verifies its signature, installs it, and relaunches.
 
 Every update bundle is signed with the project's updater key; the matching public key ships inside the app, so a tampered download is rejected. Pushing a `v*` tag builds the universal macOS app in GitHub Actions and publishes a GitHub Release with the `.dmg`, the `.app.tar.gz` updater bundle, its `.sig`, and `latest.json`.
+
+GitHub Actions cannot Apple-notarize the build, so after the tag build finishes, run `scripts/notarize-and-publish.sh vX.Y.Z` on a Mac with the Developer ID certificate. It signs, notarizes and staples `Perch.app`, rebuilds the notarized `.dmg`, repacks the stapled app as the updater archive, signs that archive with the Tauri updater key (`~/.perch-updater.key`), regenerates `latest.json`, and uploads all four files to the release. In-app updates then install the notarized build.
+
+User data never lives inside `Perch.app`: the SQLite database is in `~/Library/Application Support/com.perch.app/`, API keys are in the macOS Keychain (service `com.perch.app`), and UI preferences are in the WebKit data folder for `com.perch.app`. Replacing the bundle during an update leaves all of them untouched, and migrations are additive and idempotent. Before installing an update, Perch checkpoints the SQLite WAL (`prepare_for_update`).
 
 > v0.1 and v0.2 builds don't include the updater, so moving from those to v0.3.0 requires installing the v0.3.0 `.dmg` once. After that, updates happen inside the app.
 

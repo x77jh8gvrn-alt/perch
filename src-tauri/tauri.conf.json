@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Perch",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "identifier": "com.perch.app",
   "build": {
     "frontendDist": "../dist",
@@ -47,7 +47,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY4RERFMzIwQjMxNUY1NjgKUldSbzlSV3pJT1BkYU9lcDArc1pkMUlaSHBoU21UTWpyRE1GQVZkdm1LTW1iTHN2SkR4Rm1QSzUK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk2QTM1MTQyQUYwMzdCMUIKUldRYmV3T3ZRbEdqbGo0c093MThrSnErTGZCNS9yYkYxVS9tOFVrN3pFYkZaR1pic1ZlYnM0Rm0K",
       "endpoints": [
         "https://github.com/x77jh8gvrn-alt/perch/releases/latest/download/latest.json"
       ]

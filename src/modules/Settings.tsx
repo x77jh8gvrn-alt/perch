@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Copy, Download, KeyRound, RefreshCw, RotateCw, Trash2, X } from "lucide-react";
 import { useUpdaterState } from "../lib/useUpdater";
-import { formatUpdateStatus, RELEASES_URL, runUpdateCheck, runUpdateInstall } from "../lib/updater";
+import { DATA_SAFETY_TEXT, formatUpdateStatus, openUpdateModal, RELEASES_URL, runUpdateCheck } from "../lib/updater";
 import { Notice, errorMessage } from "../components/ui";
 import { useLocalSetting } from "../lib/hooks";
 import { databasePath, downloadText, exportBackup, isTauri, secretDelete, secretExists, secretSet } from "../lib/storage";
@@ -148,19 +148,19 @@ export function Settings({ onClose }: { onClose: () => void }) {
             <p className="muted mb-2 max-h-24 overflow-y-auto whitespace-pre-wrap text-[12px]">{updater.notes}</p>
           )}
           <div className="flex flex-wrap gap-2">
-            <button className="btn" disabled={updater.phase === "checking" || updater.phase === "downloading" || updater.phase === "installing"} onClick={() => void runUpdateCheck()}>
+            <button className="btn" disabled={updater.phase === "checking" || updater.phase === "downloading" || updater.phase === "installing"} onClick={() => void runUpdateCheck({ manual: true })}>
               <RefreshCw size={14} className={updater.phase === "checking" ? "animate-spin" : ""} /> Check for Updates
             </button>
             {(updater.phase === "available" || ((updater.phase === "downloading" || updater.phase === "installing") && updater.availableVersion)) && (
-              <button className="btn btn-primary" disabled={updater.phase !== "available"} onClick={() => void runUpdateInstall()}>
-                <RotateCw size={14} /> {updater.phase === "available" ? "Download & Restart" : formatUpdateStatus(updater)}
+              <button className="btn btn-primary" disabled={updater.phase === "downloading" || updater.phase === "installing"} onClick={() => openUpdateModal()}>
+                <RotateCw size={14} /> {updater.phase === "available" ? "Review & Update" : formatUpdateStatus(updater)}
               </button>
             )}
           </div>
           <p className="muted mt-1 text-[12px]">
             Updates are downloaded from signed{" "}
             <a href={RELEASES_URL} target="_blank" rel="noreferrer" style={{ color: "var(--accent)" }}>GitHub Releases</a>{" "}
-            and verified before installing. Perch checks quietly on launch.
+            and verified before installing. Perch checks shortly after launch, when you return to the window, and every few hours.{" "}{DATA_SAFETY_TEXT}
           </p>
         </div>
 

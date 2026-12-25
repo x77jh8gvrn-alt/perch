@@ -5,7 +5,7 @@
 import { isTauri } from "./storage";
 
 /** Fallback version shown in the browser preview, kept in sync with package.json. */
-export const APP_VERSION = "0.5.0";
+export const APP_VERSION = "0.5.1";
 
 export const RELEASES_URL = "https://github.com/x77jh8gvrn-alt/perch/releases";
 
@@ -31,6 +31,8 @@ export interface UpdaterState {
   progress: number | null;
   message?: string;
   lastCheckedAt?: string;
+  /** Whether the small update modal is currently shown. */
+  modalOpen: boolean;
 }
 
 /** Minimal shape of the plugin's Update object that we rely on. */
@@ -52,6 +54,11 @@ export interface UpdaterDeps {
   check: () => Promise<UpdateHandle | null>;
   relaunch: () => Promise<void>;
   getVersion?: () => Promise<string>;
+  /** Flushes SQLite's WAL to disk before the update replaces the app (Rust `prepare_for_update`). */
+  prepareForUpdate?: () => Promise<void>;
+  /** Native notification. Resolves true when it was shown. */
+  notify?: (title: string, body: string) => Promise<boolean>;
+  now?: () => number;
 }
 
 const defaultDeps: UpdaterDeps = {
@@ -68,6 +75,19 @@ const defaultDeps: UpdaterDeps = {
     const mod = await import("@tauri-apps/api/app");
     return mod.getVersion();
   },
+  prepareForUpdate: async () => {
+    const api = await import("@tauri-apps/api/core");
+    await api.invoke("prepare_for_update");
+  },
+  notify: async (title, body) => {
+    const n = await import("@tauri-apps/plugin-notification");
+    let granted = await n.isPermissionGranted();
+    if (!granted) granted = (await n.requestPermission()) === "granted";
+    if (!granted) return false;
+    n.sendNotification({ title, body });
+    return true;
+  },
+  now: () => Date.now(),
 };
 
 let deps: UpdaterDeps = defaultDeps;
@@ -195,6 +215,16 @@ export async function installPerchUpdate(onProgress?: (percent: number | null) =
   if (!update) update = await deps.check();
   if (!update) throw new Error("No update is available.");
   pendingUpdate = update;
+  // Flush pending SQLite writes into perch.db before the bundle is replaced and the app restarts.
+  // A failed checkpoint does not block the update: committed writes are already durable in the WAL,
+  // which lives next to perch.db outside the app bundle and is replayed on the next open.
+  if (deps.prepareForUpdate) {
+    try {
+      await deps.prepareForUpdate();
+    } catch {
+      /* WAL replay on next launch keeps the data intact */
+    }
+  }
   let downloaded = 0;
   let total: number | undefined;
   await update.downloadAndInstall((event) => {
@@ -216,7 +246,7 @@ export async function installPerchUpdate(onProgress?: (percent: number | null) =
 
 // ---- Shared state store (sidebar badge, Settings card, command palette) ----
 
-let state: UpdaterState = { phase: "idle", currentVersion: APP_VERSION, progress: null };
+let state: UpdaterState = { phase: "idle", currentVersion: APP_VERSION, progress: null, modalOpen: false };
 const listeners = new Set<() => void>();
 
 function setState(patch: Partial<UpdaterState>): void {
@@ -237,7 +267,10 @@ export function subscribeUpdater(listener: () => void): () => void {
 
 /** Test hook. */
 export function resetUpdaterState(): void {
-  state = { phase: "idle", currentVersion: APP_VERSION, progress: null };
+  state = { phase: "idle", currentVersion: APP_VERSION, progress: null, modalOpen: false };
+  dismissedVersion = null;
+  notifiedVersions.clear();
+  lastAutoCheckAt = 0;
   pendingUpdate = null;
   listeners.forEach((l) => l());
 }
@@ -248,7 +281,7 @@ let inFlight: Promise<UpdaterState> | null = null;
  * Runs an update check and updates shared state.
  * quiet = true (launch check): failures are swallowed and the state returns to idle.
  */
-export function runUpdateCheck(options: { quiet?: boolean } = {}): Promise<UpdaterState> {
+export function runUpdateCheck(options: UpdateCheckOptions = {}): Promise<UpdaterState> {
   if (inFlight) return inFlight;
   if (state.phase === "downloading" || state.phase === "installing") return Promise.resolve(state);
   inFlight = (async () => {
@@ -262,6 +295,7 @@ export function runUpdateCheck(options: { quiet?: boolean } = {}): Promise<Updat
     const lastCheckedAt = new Date().toISOString();
     if (result.available) {
       setState({ phase: "available", availableVersion: result.version, notes: result.body, date: result.date, lastCheckedAt });
+      announceUpdate(result.version ?? "", options);
     } else if (result.reason) {
       if (options.quiet) setState({ phase: "idle", message: undefined, lastCheckedAt });
       else setState({ phase: "error", message: result.reason, lastCheckedAt });
@@ -284,4 +318,112 @@ export async function runUpdateInstall(): Promise<void> {
   } catch (e) {
     setState({ phase: "error", progress: null, message: errorText(e) });
   }
+}
+
+// ---- Update modal, notifications and automatic checks ----
+
+export const DATA_SAFETY_TEXT =
+  "All your data — plans, drafts, metrics, and API keys — is stored outside the app and stays completely safe.";
+
+export const LAUNCH_CHECK_DELAY_MS = 3_000;
+export const FOCUS_CHECK_THROTTLE_MS = 30 * 60_000;
+export const PERIODIC_CHECK_INTERVAL_MS = 3 * 60 * 60_000;
+
+export interface UpdateCheckOptions {
+  /** Automatic checks (launch, focus, timer) never surface network errors. */
+  quiet?: boolean;
+  /** Manual checks reopen the modal even if this version was dismissed with "Not now". */
+  manual?: boolean;
+}
+
+/** Version the user dismissed with "Not now" during this session (in memory only). */
+let dismissedVersion: string | null = null;
+const notifiedVersions = new Set<string>();
+let lastAutoCheckAt = 0;
+
+function clock(): number {
+  return deps.now ? deps.now() : Date.now();
+}
+
+export function updateNotificationText(version: string): { title: string; body: string } {
+  return {
+    title: `Perch v${normalizeVersion(version)} is ready`,
+    body: "Open Perch to install the update. All your data is safe.",
+  };
+}
+
+function announceUpdate(version: string, options: UpdateCheckOptions): void {
+  const v = normalizeVersion(version);
+  const dismissed = dismissedVersion === v && !options.manual;
+  if (options.manual) dismissedVersion = null;
+  if (!dismissed) setState({ modalOpen: true });
+  if (!notifiedVersions.has(v) && deps.notify) {
+    notifiedVersions.add(v);
+    const { title, body } = updateNotificationText(v);
+    void deps.notify(title, body).catch(() => false);
+  }
+}
+
+/** "Not now": hides the modal and keeps it hidden for this version until the next launch or a manual check. */
+export function dismissUpdateModal(): void {
+  if (state.phase === "downloading" || state.phase === "installing") return;
+  dismissedVersion = state.availableVersion ? normalizeVersion(state.availableVersion) : dismissedVersion;
+  setState({ modalOpen: false });
+}
+
+/** Reopens the modal for an update that is already known (sidebar badge, notification click). */
+export function openUpdateModal(): void {
+  if (!state.availableVersion) return;
+  dismissedVersion = null;
+  setState({ modalOpen: true });
+}
+
+/** Test hook. */
+export function getDismissedVersion(): string | null {
+  return dismissedVersion;
+}
+
+async function autoCheck(): Promise<void> {
+  if (state.phase === "downloading" || state.phase === "installing") return;
+  lastAutoCheckAt = clock();
+  await runUpdateCheck({ quiet: true });
+}
+
+/**
+ * Starts automatic update checks: shortly after launch, when the window regains focus
+ * (at most once every 30 minutes), and every 3 hours. Returns a cleanup function.
+ */
+export function startUpdateWatcher(
+  target: Pick<Window, "addEventListener" | "removeEventListener"> | null = typeof window !== "undefined" ? window : null,
+  doc: Pick<Document, "addEventListener" | "removeEventListener" | "visibilityState"> | null = typeof document !== "undefined" ? document : null,
+): () => void {
+  if (!deps.isTauri()) return () => undefined;
+  const launchTimer = setTimeout(() => void autoCheck(), LAUNCH_CHECK_DELAY_MS);
+  const interval = setInterval(() => void autoCheck(), PERIODIC_CHECK_INTERVAL_MS);
+  const onFocus = () => {
+    if (doc && doc.visibilityState === "hidden") return;
+    if (clock() - lastAutoCheckAt < FOCUS_CHECK_THROTTLE_MS) return;
+    void autoCheck();
+  };
+  target?.addEventListener("focus", onFocus);
+  doc?.addEventListener("visibilitychange", onFocus);
+
+  let unlisten: (() => void) | undefined;
+  let stopped = false;
+  void import("@tauri-apps/plugin-notification")
+    .then(async (n) => {
+      const listener = await n.onAction(() => openUpdateModal());
+      if (stopped) listener.unregister();
+      else unlisten = () => listener.unregister();
+    })
+    .catch(() => undefined);
+
+  return () => {
+    stopped = true;
+    clearTimeout(launchTimer);
+    clearInterval(interval);
+    target?.removeEventListener("focus", onFocus);
+    doc?.removeEventListener("visibilitychange", onFocus);
+    unlisten?.();
+  };
 }

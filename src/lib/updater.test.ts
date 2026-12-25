@@ -15,6 +15,9 @@ import {
   runUpdateInstall,
   setUpdaterDeps,
   updateBadgeLabel,
+  DATA_SAFETY_TEXT,
+  dismissUpdateModal,
+  getDismissedVersion,
   type DownloadEvent,
   type UpdaterState,
   type UpdateHandle,
@@ -161,5 +164,74 @@ describe("install", () => {
     await runUpdateInstall();
     expect(getUpdaterState().phase).toBe("error");
     expect(getUpdaterState().message).toBe("signature mismatch");
+  });
+});
+
+describe("update modal, notifications and data safety", () => {
+  it("opens the modal and sends one native notification when an update is found", async () => {
+    const notify = vi.fn(async () => true);
+    setUpdaterDeps({ isTauri: () => true, check: async () => fakeUpdate({ version: "0.5.2" }), getVersion: async () => "0.5.1", notify });
+    await runUpdateCheck({ quiet: true });
+    expect(getUpdaterState().modalOpen).toBe(true);
+    expect(notify).toHaveBeenCalledWith("Perch v0.5.2 is ready", "Open Perch to install the update. All your data is safe.");
+    await runUpdateCheck({ quiet: true });
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a dismissed version hidden until a manual check", async () => {
+    setUpdaterDeps({ isTauri: () => true, check: async () => fakeUpdate({ version: "0.5.2" }), notify: async () => true });
+    await runUpdateCheck({ quiet: true });
+    dismissUpdateModal();
+    expect(getUpdaterState().modalOpen).toBe(false);
+    expect(getDismissedVersion()).toBe("0.5.2");
+    await runUpdateCheck({ quiet: true });
+    expect(getUpdaterState().modalOpen).toBe(false);
+    await runUpdateCheck({ manual: true });
+    expect(getUpdaterState().modalOpen).toBe(true);
+  });
+
+  it("checkpoints the database before downloading and installing", async () => {
+    const order: string[] = [];
+    const update = fakeUpdate({
+      downloadAndInstall: vi.fn(async () => {
+        order.push("install");
+      }),
+    });
+    setUpdaterDeps({
+      isTauri: () => true,
+      check: async () => update,
+      relaunch: async () => {
+        order.push("relaunch");
+      },
+      prepareForUpdate: async () => {
+        order.push("checkpoint");
+      },
+    });
+    await runUpdateCheck();
+    await runUpdateInstall();
+    expect(order).toEqual(["checkpoint", "install", "relaunch"]);
+  });
+
+  it("still installs when the checkpoint fails, since the WAL is replayed on next launch", async () => {
+    const update = fakeUpdate();
+    const relaunch = vi.fn(async () => undefined);
+    setUpdaterDeps({
+      isTauri: () => true,
+      check: async () => update,
+      relaunch,
+      prepareForUpdate: async () => {
+        throw new Error("busy");
+      },
+    });
+    await runUpdateCheck();
+    await runUpdateInstall();
+    expect(update.downloadAndInstall).toHaveBeenCalled();
+    expect(relaunch).toHaveBeenCalled();
+  });
+
+  it("states that user data is stored outside the app", () => {
+    expect(DATA_SAFETY_TEXT).toBe(
+      "All your data — plans, drafts, metrics, and API keys — is stored outside the app and stays completely safe.",
+    );
   });
 });

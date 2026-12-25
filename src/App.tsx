@@ -12,7 +12,8 @@ import { downloadText, exportBackup, isTauri } from "./lib/storage";
 import { exportPlanBundle } from "./lib/plans";
 import { useLocalSetting } from "./lib/hooks";
 import { useUpdaterState } from "./lib/useUpdater";
-import { runUpdateCheck, updateBadgeLabel } from "./lib/updater";
+import { openUpdateModal, runUpdateCheck, startUpdateWatcher, updateBadgeLabel } from "./lib/updater";
+import { UpdateModal } from "./components/UpdateModal";
 
 type View = "plan" | "scout" | "studio" | "visuals" | "rhythm" | "measure";
 
@@ -36,10 +37,9 @@ export default function App() {
   const updater = useUpdaterState();
   const updateBadge = updateBadgeLabel(updater);
 
-  // Quiet, non-blocking update check on launch.
-  useEffect(() => {
-    void runUpdateCheck({ quiet: true });
-  }, []);
+  // Automatic update checks: 3s after launch, on window focus (max every 30 min), every 3 hours.
+  // A found update sends a native notification and opens the small update modal.
+  useEffect(() => startUpdateWatcher(), []);
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -133,8 +133,7 @@ export default function App() {
       label: "Check for Updates",
       hint: updater.availableVersion ? `v${updater.availableVersion} available` : "App updates",
       run: () => {
-        setSettingsOpen(true);
-        void runUpdateCheck();
+        void runUpdateCheck({ manual: true });
       },
     },
   ];
@@ -177,8 +176,8 @@ export default function App() {
           {updateBadge && (
             <button
               className="btn btn-primary mb-1 w-full"
-              onClick={() => setSettingsOpen(true)}
-              title="Open Settings → App updates"
+              onClick={() => openUpdateModal()}
+              title="Show the available update"
             >
               <ArrowDownCircle size={15} /> {updateBadge}
             </button>
@@ -224,6 +223,7 @@ export default function App() {
         </div>
       </main>
       {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} />}
+      <UpdateModal />
       {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
     </div>
   );

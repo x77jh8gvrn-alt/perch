@@ -66,6 +66,21 @@ fn columns(table: &str) -> Result<&'static [&'static str], String> {
         .ok_or_else(|| format!("unknown table: {table}"))
 }
 
+/// Flushes the write-ahead log into perch.db and truncates it.
+///
+/// Called right before an in-app update replaces the app bundle and restarts the
+/// process, so every committed write is in the main database file and nothing is
+/// left pending in the -wal file. Returns the number of WAL frames checkpointed.
+pub fn checkpoint(conn: &Connection) -> Result<i64, String> {
+    let (busy, log_frames): (i64, i64) = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?;
+    if busy != 0 {
+        return Err("database is busy; checkpoint did not complete".to_string());
+    }
+    Ok(log_frames)
+}
+
 /// PRAGMA data_version changes on a connection whenever a *different* connection
 /// (including another process such as perch-cli) commits a write.
 pub fn data_version(conn: &Connection) -> Result<i64, String> {
@@ -351,5 +366,39 @@ mod tests {
         for t in TABLE_NAMES {
             assert!(all.get(*t).is_some());
         }
+    }
+
+    #[test]
+    fn checkpoint_persists_wal_writes_into_main_database_file() {
+        let path = temp_db("checkpoint-test");
+        let conn = open(&path).unwrap();
+        conn.execute("INSERT INTO drafts (body, created_at, updated_at) VALUES ('before update', 'x', 'x')", []).unwrap();
+        let wal = path.with_file_name("perch.db-wal");
+        assert!(wal.exists() && std::fs::metadata(&wal).unwrap().len() > 0, "writes land in the WAL first");
+        checkpoint(&conn).unwrap();
+        assert_eq!(std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0), 0, "WAL is truncated after checkpoint");
+        // Reopening (as the updated app does) sees the committed row.
+        drop(conn);
+        let reopened = open(&path).unwrap();
+        assert_eq!(list(&reopened, "drafts").unwrap().len(), 1);
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn migrations_are_additive_and_idempotent() {
+        for sql in [MIGRATION, MIGRATION_PLANS] {
+            let upper = sql.to_uppercase();
+            // Strip foreign-key clauses ("ON DELETE CASCADE"), which do not delete anything at migration time.
+            let upper = upper.replace("ON DELETE CASCADE", "").replace("ON DELETE SET NULL", "");
+            for forbidden in ["DROP ", "DELETE ", "UPDATE ", "INSERT ", "ALTER TABLE"] {
+                assert!(!upper.contains(forbidden), "migration must stay additive, found {forbidden}");
+            }
+        }
+        let conn = mem();
+        conn.execute("INSERT INTO drafts (body, created_at, updated_at) VALUES ('kept', 'x', 'x')", []).unwrap();
+        init(&conn).unwrap();
+        init(&conn).unwrap();
+        assert_eq!(list(&conn, "drafts").unwrap().len(), 1);
     }
 }
