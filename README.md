@@ -56,6 +56,10 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 - **`perch-cli`** is a local command-line agent bridge built from the same Rust core, so migrations and `perch.plan.v1` imports behave exactly like the app:
 
 ```bash
+# Installed app (v0.4.1+ ships perch-cli inside the bundle):
+/Applications/Perch.app/Contents/MacOS/perch-cli status
+
+# Or build it from the repo:
 cd src-tauri && cargo build --release --bin perch-cli
 ./target/release/perch-cli status
 ./target/release/perch-cli plan import ./my-plan.json

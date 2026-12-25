@@ -49,6 +49,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: cd src-tauri && cargo test
 
+      # Tauri bundles every binary in src-tauri/src/bin into the .app (Contents/MacOS).
+      # For --target universal-apple-darwin it lipos only the main binary, so build the
+      # perch-cli agent bridge for both architectures and lipo it into the universal
+      # output directory before bundling.
+      - name: Build universal perch-cli
+        working-directory: src-tauri
+        run: |
+          cargo build --release --bin perch-cli --target aarch64-apple-darwin
+          cargo build --release --bin perch-cli --target x86_64-apple-darwin
+          mkdir -p target/universal-apple-darwin/release
+          lipo -create -output target/universal-apple-darwin/release/perch-cli \
+            target/aarch64-apple-darwin/release/perch-cli \
+            target/x86_64-apple-darwin/release/perch-cli
+          lipo -info target/universal-apple-darwin/release/perch-cli
+
       # Regular pushes (main, PRs, manual runs): build + sign updater artifacts, no release.
       - name: Build universal macOS app
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
@@ -88,3 +103,8 @@ jobs:
             src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app
             src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
           if-no-files-found: error
+
+      - name: Verify bundled perch-cli is universal
+        run: |
+          lipo -info src-tauri/target/universal-apple-darwin/release/bundle/macos/Perch.app/Contents/MacOS/perch-cli
+          lipo -info src-tauri/target/universal-apple-darwin/release/bundle/macos/Perch.app/Contents/MacOS/perch

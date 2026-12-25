@@ -193,13 +193,13 @@ export function Settings({ onClose }: { onClose: () => void }) {
           <p className="muted mb-1 text-[12px]">
             The <code>perch-cli</code> command-line tool lets an AI agent or script read and update your plan, milestones, checklist, drafts, and metrics in this same database. Changes show up in the open app within about 2 seconds.
           </p>
-          <pre className="overflow-x-auto rounded-lg border p-2 text-[11px] leading-5" style={{ borderColor: "var(--border)" }}>{`perch-cli status
+          <pre className="overflow-x-auto rounded-lg border p-2 text-[11px] leading-5" style={{ borderColor: "var(--border)" }}>{`/Applications/Perch.app/Contents/MacOS/perch-cli status
 perch-cli plan import ./my-plan.json
 perch-cli draft add --text "Draft from my agent" --pillar Build
 perch-cli checklist check week
 perch-cli metrics log --followers 1250 --replies 12`}</pre>
           <p className="muted mt-1 text-[12px]">
-            Build it from the repo with <code>cargo build --release --bin perch-cli</code> (in <code>src-tauri</code>). Add <code>--json</code> for machine-readable output, or <code>--db &lt;path&gt;</code> to use another database. Run <code>perch-cli help</code> for every command.
+            It ships inside the app at <code>/Applications/Perch.app/Contents/MacOS/perch-cli</code>, or build it from the repo with <code>cargo build --release --bin perch-cli</code> (in <code>src-tauri</code>). Add <code>--json</code> for machine-readable output, or <code>--db &lt;path&gt;</code> to use another database. Run <code>perch-cli help</code> for every command.
           </p>
         </div>
       </div>
