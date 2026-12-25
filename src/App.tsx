@@ -200,10 +200,17 @@ export default function App() {
       <main className="flex min-w-0 flex-1 flex-col">
         {view !== "visuals" && (
           <header className="flex h-12 shrink-0 items-center border-b px-6" style={{ borderColor: "var(--border)", background: "color-mix(in srgb, var(--sidebar) 60%, var(--bg))" }} data-tauri-drag-region>
-            <h1 className="text-[14px] font-semibold">
+            <h1 className="flex items-center text-[14px] font-semibold">
               <span className="muted mr-2 tabular-nums">{current.step}</span>
               {current.label}
+              {view === "plan" && (
+                <>
+                  <span className="mx-2 font-normal" style={{ color: "var(--faint)" }}>/</span>
+                  <span className="muted font-normal">90-Day Growth Roadmap</span>
+                </>
+              )}
             </h1>
+            {view === "plan" && <span className="plan-autosave-pill ml-auto">Local plan · autosaved</span>}
           </header>
         )}
         <div className={view === "visuals" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "flex-1 overflow-y-auto p-6"}>

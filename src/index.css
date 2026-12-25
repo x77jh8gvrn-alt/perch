@@ -431,3 +431,734 @@ kbd,
   opacity: 0.35;
   cursor: default;
 }
+
+
+/* ───────────────────────── 00 Plan: power-user hierarchy ───────────────────────── */
+:root {
+  --plan-cyan: #0284c7;
+  --plan-violet: #7c3aed;
+  --plan-amber: #b45309;
+  --plan-emerald: #047857;
+  --plan-indigo: #4f46e5;
+  --plan-slate: #64748b;
+  --plan-track: #e4e2da;
+  --plan-recessed: #f7f6f2;
+  --plan-stripe: rgba(180, 83, 9, 0.38);
+  --plan-stripe-bg: rgba(217, 119, 6, 0.12);
+}
+
+.dark {
+  --plan-cyan: #38bdf8;
+  --plan-violet: #a78bfa;
+  --plan-amber: #f59e0b;
+  --plan-emerald: #34d399;
+  --plan-indigo: #818cf8;
+  --plan-slate: #8d8fa8;
+  --plan-track: #1a1c30;
+  --plan-recessed: #0e0f1c;
+  --plan-stripe: rgba(245, 158, 11, 0.55);
+  --plan-stripe-bg: rgba(245, 158, 11, 0.1);
+}
+
+.plan-page {
+  --t: var(--text);
+}
+
+/* Header pill */
+.plan-autosave-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+  padding: 3px 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* Pills */
+.plan-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-pill-cyan { color: var(--plan-cyan); background: color-mix(in srgb, var(--plan-cyan) 11%, transparent); border-color: color-mix(in srgb, var(--plan-cyan) 30%, transparent); }
+.plan-pill-amber { color: var(--plan-amber); background: color-mix(in srgb, var(--plan-amber) 12%, transparent); border-color: color-mix(in srgb, var(--plan-amber) 32%, transparent); }
+.plan-pill-emerald { color: var(--plan-emerald); background: color-mix(in srgb, var(--plan-emerald) 12%, transparent); border-color: color-mix(in srgb, var(--plan-emerald) 30%, transparent); }
+.plan-pill-violet { color: var(--plan-violet); background: color-mix(in srgb, var(--plan-violet) 12%, transparent); border-color: color-mix(in srgb, var(--plan-violet) 30%, transparent); }
+.plan-pill-indigo { color: var(--plan-indigo); background: color-mix(in srgb, var(--plan-indigo) 13%, transparent); border-color: color-mix(in srgb, var(--plan-indigo) 32%, transparent); }
+.plan-pill-slate { color: var(--muted); background: color-mix(in srgb, var(--plan-slate) 10%, transparent); border-color: var(--border); }
+
+.plan-btn-outline {
+  background: transparent;
+  border-color: var(--border-strong);
+}
+
+.plan-btn-outline:hover {
+  background: var(--panel-2);
+}
+
+/* Hero */
+.plan-hero {
+  padding: 18px 20px 20px;
+}
+
+.plan-hero-title {
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+.plan-pill-day {
+  font-weight: 600;
+}
+
+.plan-pillars {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.plan-pillars-label {
+  margin-right: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.plan-pillar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  padding: 2px 9px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.plan-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  box-shadow: 0 0 6px color-mix(in srgb, currentColor 60%, transparent);
+}
+
+.plan-pillar-violet { color: var(--plan-violet); background: color-mix(in srgb, var(--plan-violet) 10%, transparent); border-color: color-mix(in srgb, var(--plan-violet) 26%, transparent); }
+.plan-pillar-cyan { color: var(--plan-cyan); background: color-mix(in srgb, var(--plan-cyan) 10%, transparent); border-color: color-mix(in srgb, var(--plan-cyan) 26%, transparent); }
+.plan-pillar-indigo { color: var(--plan-indigo); background: color-mix(in srgb, var(--plan-indigo) 11%, transparent); border-color: color-mix(in srgb, var(--plan-indigo) 28%, transparent); }
+.plan-pillar-emerald { color: var(--plan-emerald); background: color-mix(in srgb, var(--plan-emerald) 10%, transparent); border-color: color-mix(in srgb, var(--plan-emerald) 26%, transparent); }
+
+.plan-progress-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 16px;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+}
+
+.plan-progress-current strong {
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-progress-target {
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-progress-target strong {
+  font-weight: 600;
+}
+
+.plan-progress-pct {
+  color: var(--plan-cyan);
+  font-weight: 600;
+}
+
+.plan-progress {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--plan-track);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.plan-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  min-width: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #6366f1 0%, #38bdf8 100%);
+  box-shadow: 0 0 10px -2px rgba(56, 189, 248, 0.55);
+}
+
+.plan-progress-gap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background-color: var(--plan-stripe-bg);
+  background-image: repeating-linear-gradient(
+    -55deg,
+    var(--plan-stripe) 0 2px,
+    transparent 2px 5px
+  );
+}
+
+.plan-progress-tick {
+  position: absolute;
+  top: -4px;
+  width: 2px;
+  height: 16px;
+  margin-left: -1px;
+  border-radius: 2px;
+}
+
+.plan-progress-tick-behind {
+  background: var(--plan-amber);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--plan-amber) 60%, transparent);
+}
+
+.plan-progress-tick-ahead {
+  background: var(--plan-emerald);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--plan-emerald) 50%, transparent);
+}
+
+/* KPI cards */
+.plan-kpis {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+}
+
+@media (min-width: 720px) {
+  .plan-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1100px) {
+  .plan-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+.plan-kpi {
+  --tone: var(--plan-slate);
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--tone) 7%, transparent) 0%, transparent 55%),
+    var(--panel);
+  box-shadow: var(--shadow-card);
+  padding: 14px 16px 14px;
+}
+
+.plan-kpi::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--tone), color-mix(in srgb, var(--tone) 35%, transparent));
+}
+
+.plan-tone-cyan { --tone: var(--plan-cyan); }
+.plan-tone-amber { --tone: var(--plan-amber); }
+.plan-tone-emerald { --tone: var(--plan-emerald); }
+.plan-tone-violet { --tone: var(--plan-violet); }
+.plan-tone-indigo { --tone: var(--plan-indigo); }
+.plan-tone-slate { --tone: var(--plan-slate); }
+
+.plan-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.plan-kpi-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--text) 78%, var(--muted));
+}
+
+.plan-kpi-icon {
+  color: var(--tone);
+}
+
+.plan-kpi-value {
+  margin-top: 10px;
+  font-size: 26px;
+  font-weight: 650;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-kpi-unit {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: 0;
+}
+
+.plan-kpi-sub {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Section headers */
+.plan-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.plan-section-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.plan-section-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+
+.plan-section-icon-emerald { color: var(--plan-emerald); background: color-mix(in srgb, var(--plan-emerald) 13%, transparent); }
+.plan-section-icon-indigo { color: var(--plan-indigo); background: color-mix(in srgb, var(--plan-indigo) 14%, transparent); }
+
+/* Today's execution */
+.plan-exec {
+  padding: 14px 16px 14px;
+}
+
+.plan-exec-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.plan-exec-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 2px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  font-size: 13.5px;
+}
+
+.plan-exec-row:last-child {
+  border-bottom: 0;
+}
+
+.plan-exec-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.plan-exec-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.plan-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1.5px solid transparent;
+}
+
+.plan-status-done {
+  color: #fff;
+  background: var(--plan-emerald);
+  box-shadow: 0 0 8px -2px color-mix(in srgb, var(--plan-emerald) 70%, transparent);
+}
+
+.dark .plan-status-done {
+  color: #06281c;
+}
+
+.plan-status-attention {
+  color: var(--plan-amber);
+  border-color: color-mix(in srgb, var(--plan-amber) 70%, transparent);
+  background: color-mix(in srgb, var(--plan-amber) 14%, transparent);
+}
+
+.plan-status-idle {
+  color: var(--faint);
+  border-color: var(--border-strong);
+}
+
+.plan-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--plan-indigo);
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.plan-mini-btn:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: var(--accent);
+}
+
+.plan-focus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--plan-indigo) 30%, transparent);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--plan-indigo) 16%, transparent), color-mix(in srgb, var(--plan-indigo) 7%, transparent));
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.plan-focus-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  color: var(--plan-indigo);
+  background: color-mix(in srgb, var(--plan-indigo) 18%, transparent);
+}
+
+.plan-focus-text {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.plan-focus-kicker {
+  color: var(--plan-indigo);
+  font-weight: 600;
+}
+
+.plan-focus-title {
+  font-weight: 500;
+}
+
+/* Roadmap */
+.plan-roadmap {
+  padding: 14px 16px 16px;
+}
+
+.plan-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 60%, var(--panel));
+  padding: 2px;
+}
+
+.plan-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 7px;
+  padding: 3px 9px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.plan-tab:hover {
+  color: var(--text);
+}
+
+.plan-tab-active,
+.plan-tab-active:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+
+.plan-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--plan-indigo);
+  box-shadow: 0 0 6px var(--accent-glow);
+}
+
+.plan-tab-now {
+  color: var(--plan-indigo);
+  font-weight: 600;
+}
+
+.plan-count {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-milestones {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.plan-milestone {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  padding: 12px 14px;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.plan-milestone-upcoming {
+  background: var(--plan-recessed);
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.plan-milestone-active {
+  border-color: color-mix(in srgb, var(--plan-indigo) 70%, transparent);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--plan-indigo) 9%, transparent), transparent 70%),
+    var(--panel);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--plan-indigo) 25%, transparent), 0 0 28px -8px var(--accent-glow);
+}
+
+.plan-milestone-done {
+  background: color-mix(in srgb, var(--plan-emerald) 4%, var(--plan-recessed));
+  border-color: color-mix(in srgb, var(--plan-emerald) 22%, var(--border));
+}
+
+.plan-milestone-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-strong);
+  color: var(--muted);
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.plan-milestone-check:hover {
+  border-color: var(--plan-emerald);
+}
+
+.plan-milestone-active .plan-milestone-check {
+  border-color: var(--plan-indigo);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--plan-indigo) 16%, transparent);
+}
+
+.plan-milestone-check-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--plan-indigo);
+}
+
+.plan-milestone-done .plan-milestone-check {
+  border-color: var(--plan-emerald);
+  background: var(--plan-emerald);
+  color: #fff;
+}
+
+.dark .plan-milestone-done .plan-milestone-check {
+  color: #06281c;
+}
+
+.plan-milestone-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.plan-active-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fff;
+  background: linear-gradient(180deg, #818cf8, #6366f1);
+  box-shadow: 0 0 10px -2px var(--accent-glow);
+}
+
+.plan-milestone-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.plan-milestone-upcoming .plan-milestone-title {
+  font-weight: 550;
+  color: color-mix(in srgb, var(--text) 88%, var(--muted));
+}
+
+.plan-milestone-title-done {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.plan-milestone-body {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  color: color-mix(in srgb, var(--text) 72%, var(--muted));
+}
+
+.plan-milestone-upcoming .plan-milestone-body {
+  color: var(--muted);
+}
+
+.plan-kpis-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.plan-kpis-label {
+  margin-right: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.plan-kpi-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel-2) 70%, transparent);
+  padding: 2px 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.plan-kpi-chip svg {
+  color: var(--faint);
+}
+
+.plan-kpi-chip-active {
+  color: color-mix(in srgb, var(--plan-cyan) 80%, var(--text));
+  border-color: color-mix(in srgb, var(--plan-cyan) 28%, transparent);
+  background: color-mix(in srgb, var(--plan-cyan) 9%, transparent);
+}
+
+.plan-kpi-chip-active svg {
+  color: var(--plan-cyan);
+}
+
+.plan-kpi-chip-done {
+  color: var(--plan-emerald);
+  border-color: color-mix(in srgb, var(--plan-emerald) 26%, transparent);
+  background: color-mix(in srgb, var(--plan-emerald) 8%, transparent);
+}
+
+.plan-kpi-chip-done svg {
+  color: var(--plan-emerald);
+}
+
+.plan-milestone-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+}
+
+.plan-milestone:hover .plan-milestone-actions,
+.plan-milestone:focus-within .plan-milestone-actions {
+  opacity: 1;
+}
+
+.plan-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--faint);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.plan-icon-btn:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.plan-icon-btn-danger:hover {
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  color: var(--bad);
+}
+
+.plan-editor {
+  border-radius: 10px;
+  border: 1px solid var(--accent-border);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  padding: 10px;
+}

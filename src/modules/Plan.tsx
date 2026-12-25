@@ -1,5 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Copy, Download, PenLine, Plus, Save, Sparkles, Target, Trash2, Upload } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Activity,
+  ArrowRight,
+  CalendarDays,
+  Check,
+  Circle,
+  Copy,
+  Download,
+  Gauge,
+  ListChecks,
+  Map,
+  Pencil,
+  PenLine,
+  Plus,
+  Save,
+  Sparkles,
+  Target,
+  Trash2,
+  TriangleAlert,
+  Upload,
+} from "lucide-react";
 import { Card, Empty, Notice, errorMessage, fmtNum } from "../components/ui";
 import { useNow, useRows } from "../lib/hooks";
 import { downloadText, grokAuditHandle, grokGeneratePlan, type GrokAuditResult } from "../lib/storage";
@@ -21,18 +41,32 @@ import {
   setActivePlan,
 } from "../lib/plans";
 import type { DailyMetric, GrowthPlan, PlanMilestone, PublishedPost } from "../lib/types";
+import {
+  activeMilestoneIndex,
+  fallbackDaysLabel,
+  milestoneFocusLabel,
+  parseMilestoneTitle,
+  planWeek,
+  progressPercentLabel,
+  progressSegments,
+  splitMilestoneKpis,
+} from "../lib/planView";
 
 export function openStudioWithSeed(seed: { body?: string; context?: string; angle?: string; pillar?: string; source_url?: string | null }) {
   sessionStorage.setItem("perch:studio-seed", JSON.stringify(seed));
 }
 
-function Bar({ ratio, color = "var(--accent)" }: { ratio: number; color?: string }) {
+type Tone = "cyan" | "amber" | "emerald" | "violet" | "indigo" | "slate";
+
+function Pill({ tone = "slate", children, className = "", title }: { tone?: Tone; children: ReactNode; className?: string; title?: string }) {
   return (
-    <div className="h-2 w-full overflow-hidden rounded-full" style={{ background: "var(--border)" }}>
-      <div className="h-full rounded-full" style={{ width: `${Math.round(Math.max(0, Math.min(1, ratio)) * 100)}%`, background: color }} />
-    </div>
+    <span className={`plan-pill plan-pill-${tone} ${className}`} title={title}>
+      {children}
+    </span>
   );
 }
+
+const PILLAR_TONES: Tone[] = ["violet", "cyan", "indigo", "emerald"];
 
 export function Plan({ onOpenStudio }: { onOpenStudio: () => void }) {
   const plans = useRows<GrowthPlan>("growth_plans");
@@ -51,7 +85,7 @@ export function Plan({ onOpenStudio }: { onOpenStudio: () => void }) {
   );
 
   return (
-    <div className="space-y-4">
+    <div className="plan-page space-y-4">
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
       {!plan ? (
         <Card title="Start with your growth goal">
@@ -72,14 +106,24 @@ export function Plan({ onOpenStudio }: { onOpenStudio: () => void }) {
         </Card>
       ) : (
         <>
-          <GoalHero plan={plan} daily={daily.rows} posts={posts.rows} now={now} milestones={planMilestones} />
-          <div className="flex flex-wrap items-center gap-2">
-            <button className="btn" onClick={() => { setEditing(plan); setBuilderOpen(true); }}>Edit plan</button>
-            <button className="btn" onClick={() => { setEditing(null); setBuilderOpen(true); }}>
-              <Plus size={14} /> New plan
-            </button>
-            {plans.rows.length > 1 && <PlanSwitcher plans={plans.rows} active={plan} onChange={() => void plans.reload()} />}
-          </div>
+          <GoalHero
+            plan={plan}
+            daily={daily.rows}
+            now={now}
+            actions={
+              <>
+                {plans.rows.length > 1 && <PlanSwitcher plans={plans.rows} active={plan} onChange={() => void plans.reload()} />}
+                <button className="btn plan-btn-outline" onClick={() => { setEditing(plan); setBuilderOpen(true); }}>
+                  <Pencil size={13} /> Edit plan
+                </button>
+                <button className="btn btn-primary" onClick={() => { setEditing(null); setBuilderOpen(true); }}>
+                  <Plus size={14} /> New plan
+                </button>
+              </>
+            }
+          />
+          <KpiRow plan={plan} daily={daily.rows} now={now} />
+          <TodayExecution plan={plan} daily={daily.rows} posts={posts.rows} now={now} milestones={planMilestones} onOpenStudio={onOpenStudio} />
           <Roadmap plan={plan} milestones={planMilestones} save={milestones.save} remove={milestones.remove} now={now} />
           <div className="grid gap-4 xl:grid-cols-2">
             <HookBank plan={plan} onOpenStudio={onOpenStudio} />
@@ -128,77 +172,273 @@ function PlanSwitcher({ plans, active, onChange }: { plans: GrowthPlan[]; active
   );
 }
 
-function GoalHero({ plan, daily, posts, now, milestones }: { plan: GrowthPlan; daily: DailyMetric[]; posts: PublishedPost[]; now: number; milestones: PlanMilestone[] }) {
+function GoalHero({ plan, daily, now, actions }: { plan: GrowthPlan; daily: DailyMetric[]; now: number; actions: ReactNode }) {
   const current = latestFollowers(daily, plan.start_followers);
   const pace = planPace(plan, current, now);
+  const pillars = planPillars(plan);
+  const dayLabel = pace.day === 0 ? "Starts " + plan.start_date : `Day ${pace.day} of ${plan.target_days}`;
+  const seg = progressSegments(current, pace.expectedToday, plan.target_followers);
+  const behindBy = Math.max(0, pace.expectedToday - current);
+  const aheadBy = Math.max(0, current - pace.expectedToday);
+
+  return (
+    <section className="panel plan-hero">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <h2 className="plan-hero-title">{plan.name}</h2>
+          <Pill tone="indigo" className="plan-pill-day">
+            <CalendarDays size={12} /> {dayLabel}
+          </Pill>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">{actions}</div>
+      </div>
+
+      {pillars.length > 0 && (
+        <div className="plan-pillars">
+          <span className="plan-pillars-label">Content pillars</span>
+          {pillars.map((p, i) => (
+            <span key={p.name} className={`plan-pillar plan-pillar-${PILLAR_TONES[i % PILLAR_TONES.length]}`} title={p.description || p.name}>
+              <span className="plan-dot" />
+              {p.name}
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className="plan-progress-meta">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="plan-progress-current">
+            <strong>{fmtNum(current)}</strong> <span className="muted">followers</span>
+          </span>
+          {pace.onTrack ? (
+            <Pill tone="emerald">
+              <Check size={11} /> {aheadBy > 0 ? `${fmtNum(aheadBy)} ahead of line` : "On the line"} · linear target {fmtNum(pace.expectedToday)}
+            </Pill>
+          ) : (
+            <Pill tone="amber">Linear target today {fmtNum(pace.expectedToday)}</Pill>
+          )}
+        </div>
+        <div className="plan-progress-target">
+          <strong>{fmtNum(plan.target_followers)}</strong> <span className="muted">target ·</span>{" "}
+          <span className="plan-progress-pct">{progressPercentLabel(current, plan.target_followers)}</span>
+        </div>
+      </div>
+
+      <div
+        className="plan-progress"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={plan.target_followers}
+        aria-valuenow={current}
+        aria-label={`${fmtNum(current)} of ${fmtNum(plan.target_followers)} followers; linear target today ${fmtNum(pace.expectedToday)}${pace.onTrack ? "" : `, ${fmtNum(behindBy)} behind`}`}
+      >
+        <div className="plan-progress-fill" style={{ width: `${seg.fill}%` }} />
+        {seg.behind && seg.gapEnd > seg.gapStart && (
+          <div className="plan-progress-gap" style={{ left: `${seg.gapStart}%`, width: `${seg.gapEnd - seg.gapStart}%` }} />
+        )}
+        <div
+          className={"plan-progress-tick " + (seg.behind ? "plan-progress-tick-behind" : "plan-progress-tick-ahead")}
+          style={{ left: `${seg.tick}%` }}
+          title={`Linear target today: ${fmtNum(pace.expectedToday)}`}
+        />
+      </div>
+    </section>
+  );
+}
+
+function KpiRow({ plan, daily, now }: { plan: GrowthPlan; daily: DailyMetric[]; now: number }) {
+  const current = latestFollowers(daily, plan.start_followers);
+  const pace = planPace(plan, current, now);
+  const behindBy = Math.max(0, pace.expectedToday - current);
+  const aheadBy = Math.max(0, current - pace.expectedToday);
+  const actualTone: Tone = pace.actualDailyPace > 0 && pace.onTrack ? "emerald" : pace.actualDailyPace > 0 ? "cyan" : "slate";
+  const delta = pace.gained;
+  const deltaLabel = `${delta >= 0 ? "+" : "−"}${fmtNum(Math.abs(delta))} delta`;
+  const gainedLabel = `${pace.gained >= 0 ? "+" : "−"}${fmtNum(Math.abs(pace.gained))} since start`;
+
+  return (
+    <div className="plan-kpis">
+      <div className="plan-kpi plan-tone-cyan">
+        <div className="plan-kpi-head">
+          <span className="plan-kpi-label"><Gauge size={14} className="plan-kpi-icon" /> Required net pace</span>
+          <Pill tone="cyan">goal pace</Pill>
+        </div>
+        <div className="plan-kpi-value">{fmtNum(Math.round(pace.requiredDailyPace))} <span className="plan-kpi-unit">/day</span></div>
+        <div className="plan-kpi-sub">{fmtNum(Math.round(pace.requiredPaceFromNow))}/day from today</div>
+      </div>
+      <div className={"plan-kpi plan-tone-" + actualTone}>
+        <div className="plan-kpi-head">
+          <span className="plan-kpi-label"><Activity size={14} className="plan-kpi-icon" /> Actual pace</span>
+          <Pill tone={delta > 0 ? "emerald" : "slate"}>{deltaLabel}</Pill>
+        </div>
+        <div className="plan-kpi-value">{fmtNum(Math.round(pace.actualDailyPace))} <span className="plan-kpi-unit">/day</span></div>
+        <div className="plan-kpi-sub">{gainedLabel}</div>
+      </div>
+      <div className={"plan-kpi " + (pace.onTrack ? "plan-tone-emerald" : "plan-tone-amber")}>
+        <div className="plan-kpi-head">
+          <span className="plan-kpi-label"><Target size={14} className="plan-kpi-icon" /> Linear target today</span>
+        </div>
+        <div className="plan-kpi-value">{fmtNum(pace.expectedToday)}</div>
+        <div className="plan-kpi-sub">
+          {pace.onTrack ? (
+            <Pill tone="emerald"><Check size={11} /> {aheadBy > 0 ? `${fmtNum(aheadBy)} ahead of line` : "On the line"}</Pill>
+          ) : (
+            <Pill tone="amber"><TriangleAlert size={11} /> {fmtNum(behindBy)} behind line</Pill>
+          )}
+        </div>
+      </div>
+      <div className="plan-kpi plan-tone-violet">
+        <div className="plan-kpi-head">
+          <span className="plan-kpi-label"><CalendarDays size={14} className="plan-kpi-icon" /> Days left</span>
+          <Pill tone="violet">ends day {plan.target_days}</Pill>
+        </div>
+        <div className="plan-kpi-value">{pace.daysLeft}</div>
+        <div className="plan-kpi-sub">{fmtNum(pace.remaining)} followers to go</div>
+      </div>
+    </div>
+  );
+}
+
+function StatusIcon({ state }: { state: "done" | "attention" | "idle" }) {
+  if (state === "done") {
+    return (
+      <span className="plan-status plan-status-done" aria-hidden>
+        <Check size={12} strokeWidth={3} />
+      </span>
+    );
+  }
+  return (
+    <span className={"plan-status " + (state === "attention" ? "plan-status-attention" : "plan-status-idle")} aria-hidden>
+      <Circle size={7} fill="currentColor" strokeWidth={0} />
+    </span>
+  );
+}
+
+function TodayExecution({
+  plan,
+  daily,
+  posts,
+  now,
+  milestones,
+  onOpenStudio,
+}: {
+  plan: GrowthPlan;
+  daily: DailyMetric[];
+  posts: PublishedPost[];
+  now: number;
+  milestones: PlanMilestone[];
+  onOpenStudio: () => void;
+}) {
+  const pace = planPace(plan, latestFollowers(daily, plan.start_followers), now);
   const today = localDay(new Date(now));
   const originalsToday = posts.filter((p) => localDay(new Date(p.published_at)) === today).length;
   const todayRow = daily.find((d) => d.day === today);
   const replies = todayRow?.replies_sent ?? 0;
   const spacing = spacingStatus(posts.map((p) => p.published_at), now);
-  const pillars = planPillars(plan);
-  const week = Math.max(1, Math.ceil(Math.max(1, pace.day) / 7));
-  const weekMilestone = milestones.find((m) => m.week_number === week);
-  const dayLabel = pace.day === 0 ? "Starts " + plan.start_date : `Day ${pace.day} of ${plan.target_days}`;
+  const week = planWeek(pace.day);
+  const activeIdx = activeMilestoneIndex(milestones, week);
+  const focus = activeIdx >= 0 ? milestones[activeIdx] : milestones.find((m) => m.week_number === week) ?? null;
+  const focusLabel = focus ? parseMilestoneTitle(focus.title, focus.week_number) : null;
+  const focusDays = focusLabel ? focusLabel.daysLabel ?? fallbackDaysLabel(focus!.week_number, plan.target_days) : null;
 
-  const checks: { label: string; done: boolean; detail: string }[] = [
+  const originalsDone = originalsToday >= plan.daily_post_target;
+  const repliesOver = replies >= plan.daily_reply_cap;
+  const repliesClose = !repliesOver && replies >= plan.daily_reply_cap * 0.8;
+  const spacingWait = spacing.remainingMs > 0 ? Math.ceil(spacing.remainingMs / 3_600_000) : 0;
+
+  const items: {
+    key: string;
+    label: string;
+    done: boolean;
+    attention: boolean;
+    action?: ReactNode;
+    pill: ReactNode;
+  }[] = [
     {
+      key: "originals",
       label: `Publish ${plan.daily_post_target} standalone original${plan.daily_post_target === 1 ? "" : "s"}`,
-      done: originalsToday >= plan.daily_post_target,
-      detail: `${originalsToday} / ${plan.daily_post_target} posted today`,
+      done: originalsDone,
+      attention: !originalsDone,
+      action: (
+        <button className="plan-mini-btn" onClick={onOpenStudio} title="Open 02 Studio to draft today's originals">
+          Draft in Studio <ArrowRight size={12} />
+        </button>
+      ),
+      pill: originalsDone ? (
+        <Pill tone="emerald"><Check size={11} /> {originalsToday} / {plan.daily_post_target} today</Pill>
+      ) : (
+        <Pill tone="amber">{originalsToday} / {plan.daily_post_target} today</Pill>
+      ),
     },
     {
+      key: "spacing",
       label: "Keep 4+ hours between posts",
       done: spacing.safe,
-      detail: spacing.safe ? "Spacing is clear" : "Wait for the 4-hour spacing window",
+      attention: !spacing.safe,
+      pill: spacing.safe ? (
+        <Pill tone="emerald"><Check size={11} /> Spacing clear</Pill>
+      ) : (
+        <Pill tone="amber"><TriangleAlert size={11} /> Wait ~{spacingWait}h for spacing</Pill>
+      ),
     },
     {
+      key: "replies",
       label: `Stay under ${plan.daily_reply_cap} replies`,
-      done: replies < plan.daily_reply_cap,
-      detail: `${replies} / ${plan.daily_reply_cap} replies today`,
+      done: !repliesOver && !repliesClose,
+      attention: repliesOver || repliesClose,
+      pill: repliesOver ? (
+        <Pill tone="amber"><TriangleAlert size={11} /> {replies} / {plan.daily_reply_cap} today · over cap</Pill>
+      ) : repliesClose ? (
+        <Pill tone="amber"><TriangleAlert size={11} /> {replies} / {plan.daily_reply_cap} today · close to cap</Pill>
+      ) : (
+        <Pill tone="emerald"><Check size={11} /> {replies} / {plan.daily_reply_cap} today</Pill>
+      ),
     },
   ];
-  if (weekMilestone) checks.push({ label: `Week ${week}: ${weekMilestone.title}`, done: Number(weekMilestone.done) === 1, detail: weekMilestone.description.slice(0, 140) });
+  const onTrack = items.filter((i) => i.done).length;
+  const attention = items.length - onTrack;
 
   return (
-    <Card
-      title={<span className="flex items-center gap-2"><Target size={16} /> {plan.name}</span>}
-      actions={<span className="chip chip-active">{dayLabel}</span>}
-    >
-      <p className="muted mb-3 text-[13px]">@{plan.handle} · goal {fmtNum(plan.target_followers)} followers by day {plan.target_days}{pillars.length ? " · " + pillars.map((p) => p.name).join(" · ") : ""}</p>
-      <div className="mb-1 flex items-baseline justify-between text-[13px]">
-        <span><strong className="text-lg">{fmtNum(current)}</strong> followers</span>
-        <span className="muted">target {fmtNum(plan.target_followers)} · {Math.round(pace.progressRatio * 1000) / 10}%</span>
-      </div>
-      <Bar ratio={pace.progressRatio} color={pace.onTrack ? "var(--ok)" : "var(--accent)"} />
-      <div className="mt-4 grid gap-3 md:grid-cols-4">
-        <Stat label="Required net pace" value={`${pace.requiredDailyPace.toFixed(0)}/day`} hint={`${pace.requiredPaceFromNow.toFixed(0)}/day from today`} />
-        <Stat label="Actual pace" value={`${pace.actualDailyPace.toFixed(0)}/day`} hint={`${pace.gained >= 0 ? "+" : ""}${fmtNum(pace.gained)} since start`} />
-        <Stat label="Linear target today" value={fmtNum(pace.expectedToday)} hint={pace.onTrack ? "On or ahead of pace" : `${fmtNum(pace.expectedToday - current)} behind the line`} />
-        <Stat label="Days left" value={String(pace.daysLeft)} hint={`${fmtNum(pace.remaining)} followers to go`} />
-      </div>
-      <div className="mt-4">
-        <p className="label">Today's plan</p>
-        <ul className="space-y-1">
-          {checks.map((c) => (
-            <li key={c.label} className="flex items-start gap-2 text-[13px]">
-              <span style={{ color: c.done ? "var(--ok)" : "var(--muted)" }}>{c.done ? "✓" : "○"}</span>
-              <span><span className={c.done ? "" : "font-medium"}>{c.label}</span> <span className="muted">· {c.detail}</span></span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </Card>
-  );
-}
-
-function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
-  return (
-    <div className="rounded-lg border p-3" style={{ borderColor: "var(--border)" }}>
-      <div className="muted text-[12px]">{label}</div>
-      <div className="text-lg font-semibold tabular-nums">{value}</div>
-      {hint && <div className="muted text-[12px]">{hint}</div>}
-    </div>
+    <section className="panel plan-exec">
+      <header className="plan-section-head">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="plan-section-icon plan-section-icon-emerald"><ListChecks size={14} /></span>
+          <h2 className="plan-section-title">Today's execution</h2>
+          <Pill tone="slate">{pace.day === 0 ? "Starts " + plan.start_date : `Day ${pace.day} · today`}</Pill>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Pill tone={onTrack === items.length ? "emerald" : onTrack > 0 ? "emerald" : "slate"}>
+            <Check size={11} /> {onTrack} of {items.length} on track
+          </Pill>
+          {attention > 0 && <Pill tone="amber">{attention} need{attention === 1 ? "s" : ""} attention</Pill>}
+        </div>
+      </header>
+      <ul className="plan-exec-list">
+        {items.map((item) => (
+          <li key={item.key} className="plan-exec-row">
+            <StatusIcon state={item.done ? "done" : item.attention ? "attention" : "idle"} />
+            <span className="plan-exec-label">{item.label}</span>
+            <span className="plan-exec-right">
+              {item.action}
+              {item.pill}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {focus && focusLabel && (
+        <div className="plan-focus">
+          <span className="plan-focus-icon" aria-hidden><Target size={12} /></span>
+          <span className="plan-focus-text">
+            <span className="plan-focus-kicker">Active milestone focus</span>
+            <span className="plan-focus-title">{milestoneFocusLabel(focus.title, focus.week_number)}</span>
+          </span>
+          <span className="plan-exec-right">
+            {focusDays && <Pill tone="indigo">{focusDays}</Pill>}
+            {focus.target_followers ? <Pill tone="cyan">Target {fmtNum(focus.target_followers)}</Pill> : null}
+          </span>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -210,16 +450,21 @@ function phaseIndex(phase: string, week: number): number {
   return week <= 4 ? 0 : week <= 8 ? 1 : 2;
 }
 
-function Roadmap({ plan, milestones, save, remove, now }: { plan: GrowthPlan; milestones: PlanMilestone[]; save: (r: Partial<PlanMilestone> & Record<string, unknown>) => Promise<PlanMilestone>; remove: (id: number) => Promise<void>; now: number }) {
+type MilestoneSave = (r: Partial<PlanMilestone> & Record<string, unknown>) => Promise<PlanMilestone>;
+
+function Roadmap({ plan, milestones, save, remove, now }: { plan: GrowthPlan; milestones: PlanMilestone[]; save: MilestoneSave; remove: (id: number) => Promise<void>; now: number }) {
   const day = planDay(plan.start_date, plan.target_days, now);
   const currentPhase = day <= 30 ? 0 : day <= 60 ? 1 : 2;
   const [phase, setPhase] = useState(currentPhase);
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState("");
+  const [editingId, setEditingId] = useState<number | null>(null);
   const third = Math.ceil(plan.target_days / 3);
   const labels = [`Days 1–${third}`, `Days ${third + 1}–${third * 2}`, `Days ${third * 2 + 1}–${plan.target_days}`];
   const visible = milestones.filter((m) => phaseIndex(m.phase, m.week_number) === phase);
   const doneCount = milestones.filter((m) => Number(m.done) === 1).length;
+  const activeIdx = activeMilestoneIndex(milestones, planWeek(day));
+  const activeId = activeIdx >= 0 ? milestones[activeIdx].id : null;
 
   const add = async () => {
     if (!title.trim()) return;
@@ -230,52 +475,182 @@ function Roadmap({ plan, milestones, save, remove, now }: { plan: GrowthPlan; mi
   };
 
   return (
-    <Card
-      title="Roadmap"
-      actions={
-        <>
-          <span className="muted text-[12px]">{doneCount}/{milestones.length} milestones done</span>
-          <button className="btn" onClick={() => setAdding((a) => !a)}><Plus size={14} /> Milestone</button>
-        </>
-      }
-    >
-      <div className="mb-3 flex flex-wrap gap-2">
-        {labels.map((l, i) => (
-          <button key={l} className={"chip " + (phase === i ? "chip-active" : "")} onClick={() => setPhase(i)}>
-            {l}{i === currentPhase && day > 0 ? " · now" : ""}
-          </button>
-        ))}
-      </div>
+    <section className="panel plan-roadmap">
+      <header className="plan-section-head">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="plan-section-icon plan-section-icon-indigo"><Map size={14} /></span>
+          <h2 className="plan-section-title">Roadmap</h2>
+          <div className="plan-tabs" role="tablist" aria-label="Roadmap phase">
+            {labels.map((l, i) => (
+              <button
+                key={l}
+                role="tab"
+                aria-selected={phase === i}
+                className={"plan-tab " + (phase === i ? "plan-tab-active" : "")}
+                onClick={() => setPhase(i)}
+              >
+                {phase === i && <span className="plan-tab-dot" aria-hidden />}
+                {l}
+                {i === currentPhase && day > 0 ? <span className="plan-tab-now"> · Now</span> : ""}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="plan-count">{doneCount}/{milestones.length} done</span>
+          <button className="btn plan-btn-outline" onClick={() => setAdding((a) => !a)}><Plus size={13} /> Milestone</button>
+        </div>
+      </header>
       {adding && (
         <div className="mb-3 flex gap-2">
-          <input className="input flex-1" placeholder="Milestone title" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void add()} />
+          <input className="input flex-1" placeholder="Milestone title" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void add()} autoFocus />
           <button className="btn btn-primary" onClick={() => void add()}>Add</button>
+          <button className="btn" onClick={() => { setAdding(false); setTitle(""); }}>Cancel</button>
         </div>
       )}
       {visible.length === 0 ? (
         <Empty>No milestones in this phase yet.</Empty>
       ) : (
-        <ul className="space-y-2">
-          {visible.map((m) => {
-            const done = Number(m.done) === 1;
-            return (
-              <li key={m.id} className="flex items-start gap-3 rounded-lg border p-3" style={{ borderColor: "var(--border)" }}>
-                <input type="checkbox" className="mt-1" checked={done} onChange={() => void save({ id: m.id, done: done ? 0 : 1 })} aria-label={"Mark " + m.title} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="chip">Week {m.week_number}</span>
-                    <span className={"font-medium " + (done ? "muted line-through" : "")}>{m.title}</span>
-                    {m.target_followers ? <span className="muted text-[12px]">target {fmtNum(m.target_followers)}</span> : null}
-                  </div>
-                  {m.description && <p className="muted mt-1 whitespace-pre-wrap text-[13px]">{m.description}</p>}
-                </div>
-                <button className="btn btn-danger" aria-label="Delete milestone" onClick={() => void remove(m.id)}><Trash2 size={14} /></button>
-              </li>
-            );
-          })}
-        </ul>
+        <ol className="plan-milestones">
+          {visible.map((m) => (
+            <MilestoneCard
+              key={m.id}
+              milestone={m}
+              targetDays={plan.target_days}
+              active={m.id === activeId}
+              editing={editingId === m.id}
+              onEdit={() => setEditingId(m.id)}
+              onCancelEdit={() => setEditingId(null)}
+              save={save}
+              remove={remove}
+            />
+          ))}
+        </ol>
       )}
-    </Card>
+    </section>
+  );
+}
+
+function MilestoneCard({
+  milestone: m,
+  targetDays,
+  active,
+  editing,
+  onEdit,
+  onCancelEdit,
+  save,
+  remove,
+}: {
+  milestone: PlanMilestone;
+  targetDays: number;
+  active: boolean;
+  editing: boolean;
+  onEdit: () => void;
+  onCancelEdit: () => void;
+  save: MilestoneSave;
+  remove: (id: number) => Promise<void>;
+}) {
+  const done = Number(m.done) === 1;
+  const label = parseMilestoneTitle(m.title, m.week_number);
+  const days = label.daysLabel ?? fallbackDaysLabel(m.week_number, targetDays);
+  const weekPill = days ? `${label.weekLabel} · ${days}` : label.weekLabel;
+  const { body, kpis } = splitMilestoneKpis(m.description);
+  const state = done ? "done" : active ? "active" : "upcoming";
+
+  return (
+    <li className={`plan-milestone plan-milestone-${state}`}>
+      <button
+        type="button"
+        className="plan-milestone-check"
+        role="checkbox"
+        aria-checked={done}
+        aria-label={(done ? "Mark incomplete: " : "Mark done: ") + label.title}
+        title={done ? "Mark as not done" : "Mark as done"}
+        onClick={() => void save({ id: m.id, done: done ? 0 : 1 })}
+      >
+        {done ? <Check size={11} strokeWidth={3} /> : active ? <span className="plan-milestone-check-dot" /> : null}
+      </button>
+      <div className="min-w-0 flex-1">
+        {editing ? (
+          <MilestoneEditor milestone={m} save={save} onClose={onCancelEdit} />
+        ) : (
+          <>
+            <div className="plan-milestone-head">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                {active && !done && <span className="plan-active-badge">Active</span>}
+                {done && <Pill tone="emerald"><Check size={11} /> Done</Pill>}
+                <Pill tone={active && !done ? "indigo" : "slate"}>{weekPill}</Pill>
+                <span className={"plan-milestone-title " + (done ? "plan-milestone-title-done" : "")}>{label.title}</span>
+                {m.target_followers ? <Pill tone={active && !done ? "cyan" : "slate"}>Target {fmtNum(m.target_followers)}</Pill> : null}
+              </div>
+              <div className="plan-milestone-actions">
+                <button className="plan-icon-btn" aria-label={"Edit " + label.title} title="Edit milestone" onClick={onEdit}>
+                  <Pencil size={13} />
+                </button>
+                <button className="plan-icon-btn plan-icon-btn-danger" aria-label={"Delete " + label.title} title="Delete milestone" onClick={() => void remove(m.id)}>
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            </div>
+            {body && <p className="plan-milestone-body">{body}</p>}
+            {kpis.length > 0 && (
+              <div className="plan-kpis-chips">
+                <span className="plan-kpis-label">KPIs</span>
+                {kpis.map((k, i) => (
+                  <span key={i} className={"plan-kpi-chip " + (active && !done ? "plan-kpi-chip-active" : done ? "plan-kpi-chip-done" : "")}>
+                    <Check size={10} strokeWidth={2.5} /> {k}
+                  </span>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function MilestoneEditor({ milestone: m, save, onClose }: { milestone: PlanMilestone; save: MilestoneSave; onClose: () => void }) {
+  const [title, setTitle] = useState(m.title);
+  const [description, setDescription] = useState(m.description ?? "");
+  const [target, setTarget] = useState(m.target_followers ? String(m.target_followers) : "");
+  const [week, setWeek] = useState(String(m.week_number));
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    if (!title.trim()) return;
+    setBusy(true);
+    try {
+      const t = target.trim() ? Number(target.replace(/,/g, "")) : null;
+      await save({
+        id: m.id,
+        title: title.trim(),
+        description,
+        target_followers: t !== null && Number.isFinite(t) ? Math.round(t) : null,
+        week_number: Math.max(1, Number(week) || m.week_number),
+      });
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="plan-editor" onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
+      <div className="grid gap-2 md:grid-cols-[1fr_110px_90px]">
+        <label><span className="label">Title</span><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} autoFocus /></label>
+        <label><span className="label">Target followers</span><input className="input" inputMode="numeric" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="—" /></label>
+        <label><span className="label">Week</span><input className="input" type="number" min={1} value={week} onChange={(e) => setWeek(e.target.value)} /></label>
+      </div>
+      <label className="mt-2 block">
+        <span className="label">Description (end with a "KPI: a; b; c" line to show KPI chips)</span>
+        <textarea className="input" rows={5} value={description} onChange={(e) => setDescription(e.target.value)} />
+      </label>
+      <div className="mt-2 flex justify-end gap-2">
+        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn btn-primary" disabled={busy || !title.trim()} onClick={() => void submit()}><Save size={13} /> Save milestone</button>
+      </div>
+    </div>
   );
 }
 
