@@ -40,6 +40,8 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 - **Open from Idea Bank** in the Idea & Hook Lab loads an idea's title, notes, and pillar, puts its source link in the first-reply field, and links the draft to the idea.
 - **Templates**: Contrast, Story, List, and Contrarian take. Each opens with a matching hook from your plan's hook bank when there is one.
 - **Rewrite bar**: Shorten, Sharpen hook, More personal, and Match my voice, with your own AI key. Undo and redo bring back any earlier version.
+- **Account Playbook Memory** guides the AI. Hooks, bodies, rewrites, closers, and 1 Idea = 5 Posts all start from the rules your own past posts taught Perch: the ones for every post, plus those for the draft's pillar. The **Memory (N active)** pill lists them and links to Measure.
+- **Memory Guard** in Maxim Pre-Flight checks the draft against your past mistakes as you type, without AI: a request to share or repost, a feed cut (280 characters) in the middle of a sentence, or a phrase you banned. Each alert links to the post that taught it. It warns you and never blocks you.
 - Live **Maxim Pre-Flight Scorer**: character count, line-break rhythm, no hashtags, no links in the main post, 4-hour spacing, and opening-hook strength.
 
 ### 03 Visuals
@@ -68,11 +70,16 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 - Bar charts by pillar, format, weekday, and hour. Posts published from Studio or Rhythm keep their pillar and format, and both can be edited in the post log.
 - **Best time to post** with the number of posts behind each suggestion (fewer than 10 is called a small sample) and **Add slot to Rhythm**.
 - **Sync with Grok** pulls recent posts, engagement, and follower count through Live X Search. X analytics CSV import and manual entry also work. Posts you published in Perch are updated, not added twice.
+- **Account Playbook Memory**: Perch remembers what your own posts taught you, for good.
+  - Posts older than 4 hours with less than 0.3× your median views are flagged as flops, and posts at 3× or more as winners. Each has **Analyze with AI** and **Log manually**.
+  - **Diagnose any X post URL** reads the post and opens the same post-mortem: audience fit, hook and fold, media and format, call to action and tone, and timing. You can edit everything, and nothing is saved until you save it.
+  - A post-mortem proposes up to two rules: **Avoid**, **Repeat**, or **Experiment**, for every post or for one pillar. A rule that repeats an existing one strengthens it. A rule is **emerging** with one post behind it and **proven** with two.
+  - Confirm, edit, retire, restore, or delete any rule, or add your own with a Memory Guard trigger. Retired rules stay in the list but no longer guide Studio.
 - **Sunday Batch Review**: Repeat, Fix, and Stop notes, a verdict per post, and a focus for next week that shows on the Plan tab. It shares one table with `perch-cli review` and exports to Markdown.
 
 ### Agent Bridge & Live Sync (v0.4.0)
 - SQLite runs in WAL mode with a 5-second busy timeout, so the app and outside tools can use `perch.db` at the same time.
-- Perch watches `PRAGMA data_version` and refreshes plans, milestones, drafts, ideas, Scout items, voice samples, and metrics in the open window when another process writes to the database. Unsaved composer text and focus are kept.
+- Perch watches `PRAGMA data_version` and refreshes plans, milestones, drafts, ideas, Scout items, voice samples, metrics, post-mortems, and playbook rules in the open window when another process writes to the database. Unsaved composer text and focus are kept.
 - **`perch-cli`** is a local command-line agent bridge built from the same Rust core, so migrations and `perch.plan.v1` imports behave exactly like the app:
 
 ```bash
@@ -99,12 +106,19 @@ cd src-tauri && cargo build --release --bin perch-cli
 ./target/release/perch-cli review add --repeat "Contrast hooks" --stop "Links in line one" --focus "Two originals a day" --followers 1300
 ./target/release/perch-cli review add --post 12 --verdict fix --note "Hook too soft"
 ./target/release/perch-cli review list --all
+./target/release/perch-cli memory rules --status active
+./target/release/perch-cli memory add-rule --polarity avoid --rule "Never ask for shares" --trigger share_cta --evidence-url https://x.com/you/status/123
+./target/release/perch-cli memory add-rule --polarity avoid --rule "No sales talk" --trigger keywords --trigger-value "must-have, game changer"
+./target/release/perch-cli memory confirm-rule rule-1a2b3c --evidence-url https://x.com/you/status/456
+./target/release/perch-cli memory retire-rule rule-1a2b3c
+./target/release/perch-cli memory add-postmortem --outcome flop --post-url https://x.com/you/status/123 --summary "Read like a product ad" --next-time "Open on the scene"
+./target/release/perch-cli memory postmortems --outcome flop
 ```
 
 Add `--json` for machine-readable output, or `--help` to any command to see its options without changing anything. The default database is `~/Library/Application Support/com.perch.app/perch.db`; override it with `--db <path>` or `PERCH_DB_PATH`. **Settings → Agent Bridge & Live Sync** shows the live sync status and the database path.
 
 ### Command palette
-- Press **⌘K** to jump to any tab, capture an idea, open the Idea Bank, create a draft, open the Rhythm Calendar, draft queue, Engage Radar, or Measure Takeaways, run Live Grok Scout, import a plan, or export a plan or full backup.
+- Press **⌘K** to jump to any tab, capture an idea, open the Idea Bank, create a draft, open the Rhythm Calendar, draft queue, Engage Radar, Measure Takeaways, or Account Playbook Memory, run Live Grok Scout, import a plan, or export a plan or full backup.
 - **⌘1** to **⌘6** switch tabs, **⌘S** saves the draft in Studio, **⌥⇧P** captures an idea, and **⌘,** opens Settings.
 
 ### Settings
@@ -177,7 +191,7 @@ cd src-tauri && cargo test
 
 On macOS the SQLite database lives at `~/Library/Application Support/com.perch.app/perch.db`. Images attached to drafts are in the `visuals` folder beside it.
 
-Tables: `profiles`, `voice_samples`, `scout_items`, `drafts`, `published_posts`, `daily_metrics`, `batch_reviews`, `growth_plans`, `plan_milestones`, `ideas`, `posting_slots`, `reply_radar`, `app_settings`. Migrations only add tables and columns, so databases from older versions keep their data.
+Tables: `profiles`, `voice_samples`, `scout_items`, `drafts`, `published_posts`, `daily_metrics`, `batch_reviews`, `growth_plans`, `plan_milestones`, `ideas`, `posting_slots`, `reply_radar`, `post_learnings`, `learning_rules`, `app_settings`. Migrations only add tables and columns, so databases from older versions keep their data.
 
 ## Project layout
 
@@ -196,6 +210,7 @@ src-tauri/           Rust core
   src/plans.rs       Growth plan import/export bundles
   src/ideas.rs       Idea Bank storage
   src/rhythm.rs      Posting slots, reply radar, and streak pauses
+  src/memory.rs      Post-mortems and playbook rules
   src/visuals.rs     Images attached to drafts
   src/x_fetch.rs     Reads one X post from its link (public embed data)
   src/xpost.rs       Optional direct publishing to X (OAuth signing, off by default)

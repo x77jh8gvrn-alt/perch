@@ -1,3 +1,4 @@
+import { withMemory } from "./learningMemory";
 import { firstLine } from "./scorer";
 import { activeChannel } from "./channels/xAdapter";
 
@@ -25,9 +26,15 @@ export interface RewriteContext {
   /** From the active plan, used by More personal. */
   backstory?: string;
   limit?: number;
+  /** The account's playbook rules, from memoryBlock(). */
+  memory?: string;
 }
 
 export function rewritePrompt(id: RewriteId, body: string, ctx: RewriteContext = {}): string {
+  return withMemory(rewriteTask(id, body, ctx), ctx.memory);
+}
+
+function rewriteTask(id: RewriteId, body: string, ctx: RewriteContext): string {
   const post = "Post:\n" + body.trim();
   if (id === "hook") {
     return "Write one stronger first line for this post. Make it specific and under 110 characters, and make sure the rest of the post still follows from it. " + KEEP + " Return only the new first line.\n\n" + post;

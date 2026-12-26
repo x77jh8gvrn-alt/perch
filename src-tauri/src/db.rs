@@ -8,6 +8,7 @@ const MIGRATION: &str = include_str!("../migrations/0001_init.sql");
 const MIGRATION_PLANS: &str = include_str!("../migrations/0002_plans.sql");
 const MIGRATION_IDEAS: &str = include_str!("../migrations/0003_ideas.sql");
 const MIGRATION_RHYTHM: &str = include_str!("../migrations/0004_rhythm.sql");
+const MIGRATION_MEMORY: &str = include_str!("../migrations/0005_learning_memory.sql");
 
 /// Columns added to existing tables after their first release: (table, column, definition).
 /// Every definition is nullable or has a constant default, so existing rows stay valid.
@@ -167,6 +168,8 @@ pub fn init(conn: &Connection) -> Result<(), String> {
     }
     // v0.8 migration: posting slots, reply radar and app settings, all new tables.
     conn.execute_batch(MIGRATION_RHYTHM).map_err(|e| e.to_string())?;
+    // v1.2 migration: post-mortems and playbook rules, both new tables.
+    conn.execute_batch(MIGRATION_MEMORY).map_err(|e| e.to_string())?;
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM profiles", [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
@@ -307,6 +310,8 @@ pub fn export_all(conn: &Connection) -> Result<Value, String> {
     map.insert("posting_slots".into(), Value::Array(crate::rhythm::list_slots(conn)?));
     map.insert("reply_radar".into(), Value::Array(crate::rhythm::list_radar(conn)?));
     map.insert("streak_pauses".into(), crate::rhythm::streak_pauses(conn)?);
+    map.insert("post_learnings".into(), Value::Array(crate::memory::list_learnings(conn)?));
+    map.insert("learning_rules".into(), Value::Array(crate::memory::list_rules(conn)?));
     map.insert("exported_at".into(), Value::String(chrono::Utc::now().to_rfc3339()));
     map.insert("app".into(), Value::String("perch".into()));
     map.insert("version".into(), Value::String(env!("CARGO_PKG_VERSION").into()));
@@ -450,7 +455,7 @@ mod tests {
 
     #[test]
     fn migrations_are_additive_and_idempotent() {
-        for sql in [MIGRATION, MIGRATION_PLANS, MIGRATION_IDEAS, MIGRATION_RHYTHM] {
+        for sql in [MIGRATION, MIGRATION_PLANS, MIGRATION_IDEAS, MIGRATION_RHYTHM, MIGRATION_MEMORY] {
             let upper = sql.to_uppercase();
             // Strip foreign-key clauses ("ON DELETE CASCADE"), which do not delete anything at migration time.
             let upper = upper.replace("ON DELETE CASCADE", "").replace("ON DELETE SET NULL", "");
@@ -463,6 +468,9 @@ mod tests {
         init(&conn).unwrap();
         init(&conn).unwrap();
         assert_eq!(list(&conn, "drafts").unwrap().len(), 1);
+        crate::memory::upsert_rule(&conn, &obj(json!({ "polarity": "avoid", "rule": "kept" }))).unwrap();
+        init(&conn).unwrap();
+        assert_eq!(crate::memory::list_rules(&conn).unwrap().len(), 1, "opening Perch again keeps the playbook");
         for (table, column, definition) in ADDED_COLUMNS {
             assert!(has_column(&conn, table, column).unwrap(), "{table}.{column}");
             assert!(!add_column_if_missing(&conn, table, column, definition).unwrap(), "{table}.{column} is added once");

@@ -1,3 +1,4 @@
+import { withMemory } from "./learningMemory";
 import { cleanRewrite } from "./rewrite";
 import { activeChannel } from "./channels/xAdapter";
 
@@ -50,14 +51,16 @@ export function voiceSystemPrompt(voice: VoiceContext): string {
     .join("\n\n");
 }
 
-export function hooksPrompt(idea: string): string {
-  return "Write 5 different opening hooks (first lines) for a post about this idea. One per line, no numbering.\n\nIdea:\n" + idea;
+/** `memory` is the block from memoryBlock(): the account's own playbook rules. */
+export function hooksPrompt(idea: string, memory?: string): string {
+  return withMemory("Write 5 different opening hooks (first lines) for a post about this idea. One per line, no numbering.\n\nIdea:\n" + idea, memory);
 }
 
-export function expandPrompt(idea: string): string {
-  return (
+export function expandPrompt(idea: string, memory?: string): string {
+  return withMemory(
     "Turn this one idea into 5 different posts, one per angle, in this order: standalone take, lived story, contrast, question to the reader, quote-tweet angle. Separate the posts with a line containing only ===.\n\nIdea:\n" +
-    idea
+      idea,
+    memory,
   );
 }
 
@@ -81,11 +84,11 @@ export function joinHook(hook: string, body: string): string {
   return [hook.trim(), body.trim()].filter(Boolean).join("\n\n");
 }
 
-export function bodiesPrompt(idea: string, hook: string, ctx: { backstory?: string; limit?: number } = {}): string {
+export function bodiesPrompt(idea: string, hook: string, ctx: { backstory?: string; limit?: number; memory?: string } = {}): string {
   const limit = ctx.limit ?? activeChannel.limits.standard;
   const room = Math.max(120, limit - activeChannel.countChars(hook) - 2);
   const background = ctx.backstory?.trim();
-  return [
+  const prompt = [
     "Write 3 different bodies for one X post. The opening line is already chosen and stays above every body, so do NOT repeat or rephrase it. Continue from it.",
     "Opening line:\n" + hook.trim(),
     "Write them in this order:\n" + BODY_ANGLES.map((a, i) => i + 1 + ". " + a.brief).join("\n"),
@@ -97,6 +100,7 @@ export function bodiesPrompt(idea: string, hook: string, ctx: { backstory?: stri
   ]
     .filter(Boolean)
     .join("\n\n");
+  return withMemory(prompt, ctx.memory);
 }
 
 const BODY_LABEL =

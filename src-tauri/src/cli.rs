@@ -1,7 +1,7 @@
 //! Local perch-cli agent bridge. Reads and writes the same SQLite database as the
 //! Perch GUI, reusing the app's migrations (db) and perch.plan.v1 import (plans).
 
-use crate::{db, ideas, plans, reviews, rhythm, x_fetch};
+use crate::{db, ideas, memory, plans, reviews, rhythm, x_fetch};
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -59,6 +59,26 @@ COMMANDS:
                                            Tag one post, by its Perch id or X post id
   review delete <id>                       Delete a review note or tag
   audit ...                                Alias for review
+  memory rules [--status active|emerging|proven|retired] [--polarity avoid|repeat|experiment]
+                                           List the Account Playbook rules
+  memory add-rule --polarity avoid|repeat|experiment --rule \"...\" [--scope global|<pillar>] [--rationale \"...\"]
+                  [--trigger none|share_cta|long_fold|keywords] [--trigger-value \"phrase, phrase\"]
+                  [--confidence emerging|proven] [--evidence-url URL]
+                                           A trigger makes Memory Guard warn in Studio (avoid rules only). A rule that is
+                                           already saved is strengthened by a new --evidence-url instead of added twice.
+  memory confirm-rule <id> [--evidence-url URL]
+                                           One more post proves the rule. An emerging rule becomes proven at 2
+  memory retire-rule <id>                  Stop using a rule, but keep it (a unique id prefix works)
+  memory restore-rule <id>                 Use a retired rule again
+  memory delete-rule <id>                  Delete a rule
+  memory postmortems [--outcome flop|winner|note]
+                                           List post-mortems
+  memory add-postmortem --outcome flop|winner|note --summary \"...\" [--post-url URL] [--excerpt \"...\"] [--pillar P]
+                        [--views N] [--median N] [--audience-fit \"...\"] [--hook-and-fold \"...\"]
+                        [--media-and-format \"...\"] [--cta-and-tone \"...\"] [--timing \"...\"] [--next-time \"...\"]
+                                           Text, pillar and views come from the post log when the post is in it.
+                                           A second flop or winner entry for the same post updates the first.
+  memory delete-postmortem <id>            Delete a post-mortem
   metrics log [--date YYYY-MM-DD] [--followers N] [--replies N] [--originals N]
   metrics list                             List logged daily metrics
   snapshot ...                             Alias for metrics log
@@ -908,6 +928,179 @@ fn review_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out
     }
 }
 
+/// The active plan's exact pillar name. A scope that matches no pillar would never reach Studio, so it is an error.
+fn pillar_name(conn: &Connection, flag: &str, name: &str) -> Result<String, String> {
+    let name = name.trim();
+    let pillars: Vec<String> = active_plan(conn)?
+        .and_then(|p| serde_json::from_str::<Vec<Value>>(p["pillars_json"].as_str()?).ok())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|p| p["name"].as_str().or_else(|| p.as_str()).map(str::to_string))
+        .collect();
+    if pillars.is_empty() || name.is_empty() {
+        return Ok(name.to_string());
+    }
+    pillars
+        .iter()
+        .find(|p| p.trim().to_lowercase() == name.to_lowercase())
+        .cloned()
+        .ok_or_else(|| format!("{flag} '{name}' is not a pillar of the active plan ({})", pillars.join("; ")))
+}
+
+fn rule_text(r: &Value) -> String {
+    let guard = match r["trigger_type"].as_str() {
+        Some("keywords") => format!(" [guard: {}]", s(&r["trigger_value"])),
+        Some("none") | None => String::new(),
+        Some(t) => format!(" [guard: {t}]"),
+    };
+    format!("  {}  {:<10} {:<8} {:>3}x  {}: {}{guard}\n", s(&r["id"]), s(&r["polarity"]), s(&r["confidence"]), s(&r["evidence_count"]), s(&r["scope"]), s(&r["rule"]))
+}
+
+fn memory_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out, String> {
+    let one_id = |args: &[String]| match args {
+        [id] => Ok(id.clone()),
+        _ => Err(format!("usage: perch-cli memory {sub} <id>")),
+    };
+    let one_of = |flag: &str, value: &Option<String>, allowed: &[&str]| match value {
+        Some(v) if !allowed.contains(&v.as_str()) => Err(format!("{flag} must be one of {}, got '{v}'", allowed.join(", "))),
+        _ => Ok(()),
+    };
+    match sub {
+        "rules" => {
+            let status = take_opt(&mut args, "--status")?;
+            let polarity = take_opt(&mut args, "--polarity")?;
+            no_extra(&args)?;
+            one_of("--status", &status, &["active", "emerging", "proven", "retired"])?;
+            one_of("--polarity", &polarity, memory::POLARITIES)?;
+            let rows: Vec<Value> = memory::list_rules(conn)?
+                .into_iter()
+                .filter(|r| match status.as_deref() {
+                    Some("active") => r["confidence"] != "retired",
+                    Some(st) => r["confidence"] == st,
+                    None => true,
+                })
+                .filter(|r| polarity.as_deref().map(|p| r["polarity"] == p).unwrap_or(true))
+                .collect();
+            let text = format!("{} rule{}\n{}", rows.len(), if rows.len() == 1 { "" } else { "s" }, rows.iter().map(rule_text).collect::<String>());
+            Ok(Out { json: json!(rows), text })
+        }
+        "add-rule" => {
+            let mut row = Map::new();
+            for (flag, key) in [("--polarity", "polarity"), ("--rule", "rule"), ("--rationale", "rationale"), ("--trigger", "trigger_type"), ("--trigger-value", "trigger_value"), ("--confidence", "confidence")] {
+                if let Some(v) = take_opt(&mut args, flag)? {
+                    row.insert(key.into(), json!(v));
+                }
+            }
+            let scope = take_opt(&mut args, "--scope")?.unwrap_or_else(|| memory::GLOBAL.into());
+            let evidence = take_opt(&mut args, "--evidence-url")?;
+            no_extra(&args)?;
+            if !row.contains_key("polarity") || !row.contains_key("rule") {
+                return Err("usage: perch-cli memory add-rule --polarity avoid|repeat|experiment --rule \"...\" [--scope global|<pillar>] [--rationale T] [--trigger T] [--trigger-value T] [--confidence C] [--evidence-url URL]".into());
+            }
+            if row.get("confidence").is_some_and(|c| c == "retired") {
+                return Err("--confidence must be emerging or proven. Use memory retire-rule to retire a rule".into());
+            }
+            if row.contains_key("trigger_value") && row.get("trigger_type").map(|t| t != "keywords").unwrap_or(true) {
+                return Err("--trigger-value needs --trigger keywords".into());
+            }
+            let scope = if scope.trim().eq_ignore_ascii_case(memory::GLOBAL) { memory::GLOBAL.to_string() } else { pillar_name(conn, "--scope", &scope)? };
+            row.insert("scope".into(), json!(scope));
+            row.insert("evidence_post_urls".into(), json!(evidence.into_iter().collect::<Vec<_>>()));
+            let known = memory::find_duplicate(conn, &s(&row["polarity"]), &scope, &s(&row["rule"]))?;
+            let saved = memory::upsert_rule(conn, &row)?;
+            let head = match &known {
+                None => "Added",
+                Some(old) if old["evidence_count"] != saved["evidence_count"] => "Strengthened",
+                Some(_) => "Already saved, unchanged:",
+            };
+            let mut text = format!("{head} rule\n{}", rule_text(&saved));
+            if saved["confidence"] == "retired" {
+                text.push_str("This rule is retired. Use memory restore-rule to use it again.\n");
+            }
+            Ok(Out { json: saved, text })
+        }
+        "confirm-rule" => {
+            let evidence = take_opt(&mut args, "--evidence-url")?;
+            let id = memory::resolve_rule(conn, &one_id(&args)?)?;
+            let saved = memory::strengthen_rule(conn, &id, evidence.as_deref())?;
+            Ok(Out { text: format!("Rule is now\n{}", rule_text(&saved)), json: saved })
+        }
+        "retire-rule" | "restore-rule" => {
+            let id = memory::resolve_rule(conn, &one_id(&args)?)?;
+            let saved = if sub == "retire-rule" { memory::set_rule_confidence(conn, &id, "retired")? } else { memory::restore_rule(conn, &id)? };
+            Ok(Out { text: format!("Rule {id} is now {}\n", s(&saved["confidence"])), json: saved })
+        }
+        "delete-rule" => {
+            let id = memory::resolve_rule(conn, &one_id(&args)?)?;
+            memory::delete_rule(conn, &id)?;
+            Ok(Out { json: json!({ "deleted": id }), text: format!("Deleted rule {id}\n") })
+        }
+        "postmortems" => {
+            let outcome = take_opt(&mut args, "--outcome")?;
+            no_extra(&args)?;
+            one_of("--outcome", &outcome, memory::OUTCOMES)?;
+            let rows: Vec<Value> = memory::list_learnings(conn)?.into_iter().filter(|l| outcome.as_deref().map(|o| l["outcome"] == o).unwrap_or(true)).collect();
+            let mut text = format!("{} post-mortem{}\n", rows.len(), if rows.len() == 1 { "" } else { "s" });
+            for l in &rows {
+                text.push_str(&format!("  {}  {:<6} {:>8} views  {}\n", s(&l["id"]), s(&l["outcome"]), s(&l["views"]), s(&l["summary"]).replace('\n', " ")));
+            }
+            Ok(Out { json: json!(rows), text })
+        }
+        "add-postmortem" => {
+            let mut row = Map::new();
+            for (flag, key) in [
+                ("--outcome", "outcome"),
+                ("--summary", "summary"),
+                ("--post-url", "post_url"),
+                ("--excerpt", "post_excerpt"),
+                ("--audience-fit", "audience_fit"),
+                ("--hook-and-fold", "hook_and_fold"),
+                ("--media-and-format", "media_and_format"),
+                ("--cta-and-tone", "cta_and_tone"),
+                ("--timing", "timing"),
+                ("--next-time", "next_time"),
+            ] {
+                if let Some(v) = take_opt(&mut args, flag)? {
+                    row.insert(key.into(), json!(v));
+                }
+            }
+            if let Some(p) = take_opt(&mut args, "--pillar")? {
+                row.insert("pillar".into(), json!(pillar_name(conn, "--pillar", &p)?));
+            }
+            for (flag, key) in [("--views", "views"), ("--median", "median_views")] {
+                if let Some(n) = take_int(&mut args, flag)? {
+                    row.insert(key.into(), json!(n));
+                }
+            }
+            no_extra(&args)?;
+            if !row.contains_key("outcome") || !row.contains_key("summary") {
+                return Err("usage: perch-cli memory add-postmortem --outcome flop|winner|note --summary \"...\" [--post-url URL] [--excerpt T] [--pillar P] [--views N] [--median N] [--audience-fit T] [--hook-and-fold T] [--media-and-format T] [--cta-and-tone T] [--timing T] [--next-time T]".into());
+            }
+            if let Some(url) = row.get("post_url").and_then(Value::as_str) {
+                let post = x_fetch::parse_post_url(url).ok_or_else(|| format!("--post-url is not a link to an X post: '{url}'"))?;
+                // A post in the log fills in what was not given.
+                if let Some(p) = db::list(conn, "published_posts")?.into_iter().find(|p| p["x_post_id"].as_str() == Some(post.id.as_str())) {
+                    row.insert("post_id".into(), json!(s(&p["id"])));
+                    for (key, from) in [("post_excerpt", "body"), ("pillar", "pillar"), ("views", "views")] {
+                        if !row.contains_key(key) && !p[from].is_null() {
+                            row.insert(key.into(), p[from].clone());
+                        }
+                    }
+                }
+            }
+            let saved = memory::upsert_learning(conn, &row)?;
+            let text = format!("Saved post-mortem {} ({})\n", s(&saved["id"]), s(&saved["outcome"]));
+            Ok(Out { json: saved, text })
+        }
+        "delete-postmortem" => {
+            let id = memory::resolve_learning(conn, &one_id(&args)?)?;
+            memory::delete_learning(conn, &id)?;
+            Ok(Out { json: json!({ "deleted": id }), text: format!("Deleted post-mortem {id}\n") })
+        }
+        other => Err(format!("unknown memory command '{other}' (rules, add-rule, confirm-rule, retire-rule, restore-rule, delete-rule, postmortems, add-postmortem, delete-postmortem)")),
+    }
+}
+
 fn metrics_log(conn: &Connection, mut args: Vec<String>) -> Result<Out, String> {
     let day = take_day(&mut args, "--date")?.unwrap_or_else(today);
     let followers = take_int(&mut args, "--followers")?;
@@ -1046,6 +1239,7 @@ pub fn run_cli(argv: &[String]) -> (String, i32) {
             "slot" | "slots" => slot_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
             "reply" | "replies" => reply_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
             "review" | "reviews" | "audit" => review_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
+            "memory" => memory_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("rules"), tail.iter().skip(1).cloned().collect()),
             "metrics" => metrics_cmd(&conn, tail.first().map(|s| s.as_str()).unwrap_or("list"), tail.iter().skip(1).cloned().collect()),
             "snapshot" => metrics_log(&conn, tail),
             other => Err(format!("unknown command '{other}'. Run perch-cli help.")),
@@ -1344,7 +1538,7 @@ mod tests {
             assert!(!out.contains("idea delete"), "only the command's own lines: {out}");
         }
         assert!(!dbp.exists(), "help does not even create the database");
-        for cmd in ["status", "plan", "milestone", "checklist", "draft", "idea", "slot", "reply", "review", "audit", "metrics", "snapshot", "ideas", "replies"] {
+        for cmd in ["status", "plan", "milestone", "checklist", "draft", "idea", "slot", "reply", "review", "audit", "memory", "metrics", "snapshot", "ideas", "replies"] {
             let (out, code) = run_cli(&[cmd.into(), "--help".into()]);
             assert_eq!(code, 0, "{cmd}");
             assert!(out.starts_with("USAGE:"), "{cmd}: {out}");
@@ -1404,6 +1598,89 @@ mod tests {
             assert_eq!(run(&dbp, &bad).1, 1, "{bad:?}");
         }
         assert_eq!(run(&dbp, &["draft", "list"]).0.as_array().unwrap().len(), before);
+        let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
+    }
+
+    #[test]
+    fn memory_rules_from_the_cli() {
+        let dbp = temp_db("memory-rules");
+        assert_eq!(run(&dbp, &["memory"]), (json!([]), 0));
+        let add = |url: &str| run(&dbp, &["memory", "add-rule", "--polarity", "avoid", "--rule", "Never use share-begging closers", "--trigger", "share_cta", "--rationale", "Reads like Facebook", "--evidence-url", url]);
+        let (r, c) = add("https://x.com/jsdevlife/status/2136803580250055087?s=46");
+        assert_eq!((c, r["scope"].as_str(), r["confidence"].as_str(), r["trigger_type"].as_str()), (0, Some("global"), Some("emerging"), Some("share_cta")), "{r}");
+        let id = s(&r["id"]);
+        assert_eq!(add("https://x.com/jsdevlife/status/2136803580250055087").0["evidence_count"], 1, "running it again changes nothing");
+        let (r, _) = add("https://x.com/jsdevlife/status/2136803580250055099");
+        assert_eq!((r["id"].as_str(), r["evidence_count"].as_i64(), r["confidence"].as_str()), (Some(id.as_str()), Some(2), Some("proven")));
+        assert_eq!(run(&dbp, &["memory", "confirm-rule", &id[..12]]).0["evidence_count"], 3);
+        assert_eq!(run(&dbp, &["memory", "retire-rule", &id]).0["confidence"], "retired");
+        assert_eq!(run(&dbp, &["memory", "rules", "--status", "active"]).0, json!([]));
+        assert_eq!(run(&dbp, &["memory", "restore-rule", &id]).0["confidence"], "proven");
+        for bad in [
+            vec!["memory", "add-rule", "--polarity", "avoid"],
+            vec!["memory", "add-rule", "--polarity", "never", "--rule", "x"],
+            vec!["memory", "add-rule", "--polarity", "avoid", "--rule", "x", "--rational", "typo"],
+            vec!["memory", "add-rule", "--polarity", "avoid", "--rule", "x", "--trigger", "keywords"],
+            vec!["memory", "add-rule", "--polarity", "avoid", "--rule", "x", "--trigger-value", "a, b"],
+            vec!["memory", "add-rule", "--polarity", "avoid", "--rule", "x", "--confidence", "retired"],
+            vec!["memory", "add-rule", "--polarity", "repeat", "--rule", "x", "--trigger", "share_cta"],
+            vec!["memory", "rules", "--status", "old"],
+            vec!["memory", "rules", "--nope"],
+            vec!["memory", "retire-rule"],
+            vec!["memory", "delete-rule", "missing"],
+            vec!["memory", "forget"],
+        ] {
+            assert_eq!(run(&dbp, &bad).1, 1, "{bad:?}");
+        }
+        assert_eq!(run(&dbp, &["memory", "rules"]).0.as_array().unwrap().len(), 1);
+        for args in [vec!["memory", "--help"], vec!["memory", "add-rule", "--help"], vec!["memory", "add-postmortem", "--summary", "--help"]] {
+            let argv: Vec<String> = ["--db", dbp.to_str().unwrap()].iter().chain(args.iter()).map(|a| a.to_string()).collect();
+            let (out, code) = run_cli(&argv);
+            assert!(code == 0 && out.contains("memory add-rule") && out.contains("--hook-and-fold") && !out.contains("review add"), "{out}");
+        }
+        assert_eq!(run(&dbp, &["memory", "delete-rule", &id]).1, 0);
+        assert_eq!(run(&dbp, &["memory", "postmortems"]).0, json!([]));
+        let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
+    }
+
+    #[test]
+    fn memory_scope_must_be_a_pillar_of_the_plan() {
+        let dbp = temp_db("memory-scope");
+        let f = bundle_file(&dbp);
+        let mut plan: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        plan["plan"]["pillars"] = json!([{ "name": "Contrasts & Fatherhood", "description": "d" }]);
+        std::fs::write(&f, plan.to_string()).unwrap();
+        assert_eq!(run(&dbp, &["plan", "import", f.to_str().unwrap()]).1, 0);
+        let (r, c) = run(&dbp, &["memory", "add-rule", "--polarity", "repeat", "--scope", "contrasts & fatherhood", "--rule", "Lead with a scene"]);
+        assert_eq!((c, r["scope"].as_str()), (0, Some("Contrasts & Fatherhood")), "{r}");
+        let (r, c) = run(&dbp, &["memory", "add-rule", "--polarity", "repeat", "--scope", "Parenting", "--rule", "x"]);
+        assert!(c == 1 && s(&r["error"]).contains("Contrasts & Fatherhood"), "{r}");
+        let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
+    }
+
+    #[test]
+    fn memory_post_mortems_from_the_cli() {
+        let dbp = temp_db("memory-post");
+        let conn = db::open(&dbp).unwrap();
+        conn.execute("INSERT INTO published_posts (id, x_post_id, body, published_at, views, pillar) VALUES (4, '2136803580250055087', 'DONT buy nasal wash syringes', '2026-12-26T12:37:00Z', 58, 'Fatherhood')", []).unwrap();
+        let url = "https://x.com/jsdevlife/status/2136803580250055087?s=46";
+        let (p, c) = run(&dbp, &["memory", "add-postmortem", "--outcome", "flop", "--summary", "Product PSA, wrong audience", "--post-url", url, "--median", "1,200", "--audience-fit", "Followers are builders", "--hook-and-fold", "Cut mid-sentence", "--media-and-format", "White product photo", "--cta-and-tone", "Share begging", "--timing", "Boxing Day", "--next-time", "Tell the story"]);
+        assert_eq!((c, p["post_id"].as_str(), p["views"].as_i64(), p["median_views"].as_i64()), (0, Some("4"), Some(58), Some(1200)), "{p}");
+        assert_eq!((p["pillar"].as_str(), p["post_excerpt"].as_str(), p["next_time"].as_str()), (Some("Fatherhood"), Some("DONT buy nasal wash syringes"), Some("Tell the story")));
+        let (again, _) = run(&dbp, &["memory", "add-postmortem", "--outcome", "flop", "--summary", "Better summary", "--post-url", url]);
+        assert_eq!((again["id"].clone(), again["timing"].as_str()), (p["id"].clone(), Some("Boxing Day")));
+        assert_eq!(run(&dbp, &["memory", "postmortems", "--outcome", "winner"]).0, json!([]));
+        for bad in [
+            vec!["memory", "add-postmortem", "--outcome", "flop"],
+            vec!["memory", "add-postmortem", "--outcome", "bad", "--summary", "x"],
+            vec!["memory", "add-postmortem", "--outcome", "flop", "--summary", "x", "--post-url", "https://example.com"],
+            vec!["memory", "add-postmortem", "--outcome", "flop", "--summary", "x", "--veiws", "3"],
+            vec!["memory", "add-postmortem", "--outcome", "flop", "--summary", "x", "--views", "many"],
+        ] {
+            assert_eq!(run(&dbp, &bad).1, 1, "{bad:?}");
+        }
+        assert_eq!(run(&dbp, &["memory", "postmortems"]).0.as_array().unwrap().len(), 1);
+        assert_eq!(run(&dbp, &["memory", "delete-postmortem", &s(&p["id"])]).1, 0);
         let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
     }
 

@@ -47,6 +47,9 @@ const WEAK_OPENERS = [
   "gm",
 ];
 
+/** Curly quotes, dashes and thin spaces. X counts these as 1 although they are outside the basic scripts. */
+const LIGHT_PUNCTUATION = [[0x2000, 0x200d], [0x2010, 0x201f], [0x2032, 0x2037]];
+
 export function weightedLength(text: string): number {
   // X counts most URLs as 23 characters and non-Latin wide characters as 2.
   let n = 0;
@@ -56,7 +59,7 @@ export function weightedLength(text: string): number {
   });
   for (const ch of withoutUrls) {
     const code = ch.codePointAt(0) ?? 0;
-    n += code > 0x10ff ? 2 : 1;
+    n += code <= 0x10ff || LIGHT_PUNCTUATION.some(([a, b]) => code >= a && code <= b) ? 1 : 2;
   }
   return n;
 }

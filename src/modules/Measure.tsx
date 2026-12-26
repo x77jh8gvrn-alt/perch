@@ -19,6 +19,7 @@ import { RepurposeMenu, SectionHead, V2Badge, type RepurposeAction } from "./Mea
 import { BestTimes, Breakdowns } from "./MeasureInsights";
 import { PostDialog, PostLog } from "./MeasureLog";
 import { SundayReview } from "./MeasureReview";
+import { AccountMemory } from "./MeasureMemory";
 
 interface Props {
   onOpenDraft: (id: number) => void;
@@ -214,6 +215,8 @@ export function Measure({ onOpenDraft, onOpenStudio, onOpenVisuals, onOpenIdeas,
             )}
           </section>
         </div>
+
+        {!posts.loading && <AccountMemory posts={all} median={median} pillars={pillars} plan={plan} handle={plan?.handle || profiles.rows[0]?.handle || ""} now={now} />}
 
         <Breakdowns posts={ranged} pillars={pillars} rangeLabel={rangeLabel} />
         <BestTimes posts={all} />

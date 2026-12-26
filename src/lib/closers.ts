@@ -1,3 +1,4 @@
+import { withMemory } from "./learningMemory";
 import { cleanRewrite } from "./rewrite";
 
 /** One-click last lines for the post in the Studio composer. */
@@ -25,8 +26,8 @@ const BRIEF: Record<CloserId, string> = {
   stop: "one short, final, declarative sentence that lands the point. No question and no call to action.",
 };
 
-export function closerPrompt(id: CloserId, body: string): string {
-  return "Write a new last line for this post: " + BRIEF[id] + " Keep it under 110 characters, and do not repeat a line that is already there. Do not invent facts, numbers or people. No hashtags, links or emojis. Return only the new last line.\n\nPost:\n" + body.trim();
+export function closerPrompt(id: CloserId, body: string, memory?: string): string {
+  return withMemory("Write a new last line for this post: " + BRIEF[id] + " Keep it under 110 characters, and do not repeat a line that is already there. Do not invent facts, numbers or people. No hashtags, links or emojis. Return only the new last line.\n\nPost:\n" + body.trim(), memory);
 }
 
 const CALL_TO_ACTION = /^(?:save|bookmark|share|repost|follow|reply)\b/i;

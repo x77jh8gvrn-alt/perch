@@ -101,12 +101,12 @@ export default function App() {
     setView("rhythm");
   };
 
-  const openTakeaways = () => {
+  const openMeasureSection = (label: string) => {
     setView("measure");
     // Measure draws the section once its posts are loaded.
     let tries = 0;
     const find = () => {
-      const el = document.querySelector('[aria-label="Takeaways"]');
+      const el = document.querySelector('[aria-label="' + label + '"]');
       if (el) el.scrollIntoView({ block: "start", behavior: "smooth" });
       else if (tries++ < 20) setTimeout(find, 50);
     };
@@ -204,7 +204,8 @@ export default function App() {
     { id: "rhythm-day", label: "Open today's timeline", hint: "04 Rhythm & Queue", run: () => openRhythm({ tab: "day" }) },
     { id: "rhythm-queue", label: "Open draft queue", hint: "04 Rhythm & Queue", run: () => openRhythm({ tab: "queue" }) },
     { id: "engage-radar", label: "Open Engage Radar", hint: "04 Rhythm & Queue", run: () => openRhythm({ tab: "engage" }) },
-    { id: "measure-takeaways", label: "Open Measure Takeaways", hint: "05 Measure", run: openTakeaways },
+    { id: "measure-takeaways", label: "Open Measure Takeaways", hint: "05 Measure", run: () => openMeasureSection("Takeaways") },
+    { id: "playbook-memory", label: "Open Account Playbook Memory", hint: "05 Measure", run: () => openMeasureSection("Account Playbook Memory") },
     {
       id: "import-plan",
       label: "Import plan JSON",
@@ -327,7 +328,7 @@ export default function App() {
         <div className={ownHeader ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "flex-1 overflow-y-auto p-6"}>
           {view === "plan" && <Plan onStartPost={startPost} onOpenStudio={() => setView("studio")} onOpenDraft={(id) => openDraft(id)} onOpenRhythm={openRhythm} />}
           {view === "scout" && <Scout tab={scoutTab} onTab={setScoutTab} onQuickCapture={openCapture} onOpenDraft={openDraft} />}
-          {view === "studio" && <Studio onOpenVisuals={() => setView("visuals")} onOpenRhythm={openRhythm} />}
+          {view === "studio" && <Studio onOpenVisuals={() => setView("visuals")} onOpenRhythm={openRhythm} onOpenMemory={() => openMeasureSection("Account Playbook Memory")} />}
           {view === "visuals" && <Visuals onOpenDraft={(id) => openDraft(id)} />}
           {view === "rhythm" && (
             <Rhythm focus={rhythmFocus} onFocusUsed={() => setRhythmFocus(null)} tab={rhythmTab} onTab={setRhythmTab} onEditDraft={(id) => openDraft(id)} onWriteFor={writeForSlot} slotSeed={slotSeed} onSlotSeedUsed={() => setSlotSeed(null)} />

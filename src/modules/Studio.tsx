@@ -30,18 +30,20 @@ import {
 } from "lucide-react";
 import { Card, Empty, Notice, errorMessage } from "../components/ui";
 import { VisualThumb } from "../components/VisualThumb";
-import { useIdeas, useLocalSetting, useNow, usePostingSlots, useRows, useXPublish } from "../lib/hooks";
+import { useIdeas, useLearningRules, useLocalSetting, useNow, usePostingSlots, useRows, useXPublish } from "../lib/hooks";
 import { aiGenerate, listIdeas, listPostingSlots, listRows } from "../lib/storage";
 import { detachVisual, isVisualFile, setVisualTarget } from "../lib/draftVisual";
 import { copyAndOpenComposer, publishDraft } from "../lib/publish";
 import { EMPTY_HISTORY, REWRITES, applyRewrite, recordChange, redoChange, rewritePrompt, undoChange, type RewriteId, type TextHistory } from "../lib/rewrite";
 import { CLOSERS, applyCloser, closerPrompt, parseCloser, type CloserId } from "../lib/closers";
 import { aiNotSetUp } from "../lib/labFlow";
+import { guardRules, memoryBlock, memoryGuard, promptRules, rulesFor } from "../lib/learningMemory";
 import { VOICE_KINDS, samplesOf, voiceContext } from "../lib/voice";
 import { nextClearSlot } from "../lib/rhythmView";
 import { placeholders, scaffolds, type Scaffold } from "../lib/templates";
 import { PublishDialog } from "./PublishDialog";
 import { BodyCards, HookRow, LabRail } from "./StudioLab";
+import { MemoryGuard, MemoryPill } from "./StudioMemory";
 import type { RhythmFocus } from "./Rhythm";
 import { scoreDraft } from "../lib/scorer";
 import { collidesWithSpacing } from "../lib/spacing";
@@ -102,7 +104,7 @@ interface Message {
   rhythm?: boolean;
 }
 
-export function Studio({ onOpenVisuals, onOpenRhythm }: { onOpenVisuals: () => void; onOpenRhythm: (focus: RhythmFocus) => void }) {
+export function Studio({ onOpenVisuals, onOpenRhythm, onOpenMemory }: { onOpenVisuals: () => void; onOpenRhythm: (focus: RhythmFocus) => void; onOpenMemory: () => void }) {
   const drafts = useRows<Draft>("drafts");
   const posts = useRows<PublishedPost>("published_posts");
   const samples = useRows<VoiceSample>("voice_samples");
@@ -179,7 +181,17 @@ export function Studio({ onOpenVisuals, onOpenRhythm }: { onOpenVisuals: () => v
     [body, spacingTimes, plannedAt, now],
   );
   const views = useMemo(() => checkViews(result, body, { firstReply }), [result, body, firstReply]);
-  const verdict = useMemo(() => preflightVerdict(result, body), [result, body]);
+  // What past posts taught: the rules go into every prompt, and the ones with a trigger check the text as it is typed.
+  const { rows: learned } = useLearningRules();
+  const activeRules = useMemo(() => rulesFor(learned, pillar), [learned, pillar]);
+  const memory = useMemo(() => memoryBlock(promptRules(learned, pillar)), [learned, pillar]);
+  const alerts = useMemo(() => memoryGuard(body, learned, pillar), [body, learned, pillar]);
+  const guards = useMemo(() => guardRules(learned, pillar).length, [learned, pillar]);
+  const verdict = useMemo(() => {
+    const v = preflightVerdict(result, body);
+    // A draft that repeats a past mistake is never called ready to ship.
+    return alerts.length > 0 && v.tone === "emerald" ? { ...v, label: "Past lesson triggered", tone: "amber" as const } : v;
+  }, [result, body, alerts]);
   const chars = charCount(body);
   const lines = lineCount(body);
   const cTone = counterTone(chars);
@@ -269,7 +281,7 @@ export function Studio({ onOpenVisuals, onOpenRhythm }: { onOpenVisuals: () => v
     setRewriting(id);
     setMessage(null);
     try {
-      const next = applyRewrite(id, before, await runAi(rewritePrompt(id, before, { backstory: plan?.backstory })));
+      const next = applyRewrite(id, before, await runAi(rewritePrompt(id, before, { backstory: plan?.backstory, memory })));
       if (docKey.current !== key) return;
       if (next === before) return setMessage({ tone: "warn", text: "The AI returned the same text." });
       setHistory((h) => recordChange(h, before, REWRITES.find((r) => r.id === id)?.label ?? "Rewrite"));
@@ -294,7 +306,7 @@ export function Studio({ onOpenVisuals, onOpenRhythm }: { onOpenVisuals: () => v
     try {
       let line = "";
       try {
-        line = parseCloser(await runAi(closerPrompt(id, before)));
+        line = parseCloser(await runAi(closerPrompt(id, before, memory)));
       } catch (e) {
         if (!aiNotSetUp(errorMessage(e))) throw e;
       }
@@ -375,7 +387,7 @@ export function Studio({ onOpenVisuals, onOpenRhythm }: { onOpenVisuals: () => v
       let note: Message | null = null;
       if (useAi) {
         try {
-          list = parseHooks(await runAi(hooksPrompt(src)));
+          list = parseHooks(await runAi(hooksPrompt(src, memory)));
           if (list.length === 0) note = { tone: "warn", text: "The AI returned no hooks. Try again." };
         } catch (e) {
           if (!aiNotSetUp(errorMessage(e))) throw e;
@@ -404,7 +416,7 @@ export function Studio({ onOpenVisuals, onOpenRhythm }: { onOpenVisuals: () => v
     setBusy("split");
     setMessage(null);
     try {
-      setSplit(useAi ? parseExpansion(await runAi(expandPrompt(src))) : manualExpand(src));
+      setSplit(useAi ? parseExpansion(await runAi(expandPrompt(src, memory))) : manualExpand(src));
       setIdeaId(newIdeaId());
     } catch (e) {
       setMessage({ tone: "bad", text: errorMessage(e) });
@@ -428,7 +440,7 @@ export function Studio({ onOpenVisuals, onOpenRhythm }: { onOpenVisuals: () => v
       let list: BodyDraft[];
       let note: Message | null = null;
       try {
-        list = parseBodies(await runAi(bodiesPrompt(src, text, { backstory: plan?.backstory })), text);
+        list = parseBodies(await runAi(bodiesPrompt(src, text, { backstory: plan?.backstory, memory })), text);
         if (list.length < BODY_ANGLES.length) note = { tone: "warn", text: list.length === 0 ? "The AI returned no bodies. Try Regenerate." : "The AI returned only " + list.length + " of 3 bodies. Regenerate to get all 3." };
       } catch (e) {
         if (!aiNotSetUp(errorMessage(e))) throw e;
@@ -848,6 +860,7 @@ export function Studio({ onOpenVisuals, onOpenRhythm }: { onOpenVisuals: () => v
                     <button className="studio-mini-btn" disabled={history.redo.length === 0 || busy !== null} onClick={() => stepHistory(redoChange)} aria-label="Redo" title="Redo"><Redo2 size={12} /></button>
                   </span>
                 )}
+                <MemoryPill rules={activeRules} pillar={pillar} pillars={pillars} onManage={onOpenMemory} />
               </div>
 
               <div className="studio-rewrite studio-closers" role="toolbar" aria-label="Add a closing line">
@@ -1097,6 +1110,7 @@ export function Studio({ onOpenVisuals, onOpenRhythm }: { onOpenVisuals: () => v
                   </li>
                 ))}
               </ul>
+              <MemoryGuard alerts={alerts} guards={guards} hasText={body.trim() !== ""} posts={posts.rows} />
             </section>
 
             <section className="studio-card studio-drafts">

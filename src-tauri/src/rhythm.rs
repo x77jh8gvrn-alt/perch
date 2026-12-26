@@ -41,7 +41,7 @@ fn delete_row(conn: &Connection, table: &str, what: &str, id: &str) -> Result<()
 }
 
 /// Accepts a full id or a unique prefix of one, so the CLI can use the ids it prints.
-fn resolve(rows: Vec<Value>, what: &str, key: &str) -> Result<String, String> {
+pub(crate) fn resolve(rows: Vec<Value>, what: &str, key: &str) -> Result<String, String> {
     let key = key.trim();
     if key.is_empty() {
         return Err(format!("{what} id is empty"));

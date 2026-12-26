@@ -1,5 +1,6 @@
 import { parseXPostUrl } from "./channels/xRules";
-import type { FeedItem, Idea, IdeaStatus, PostingSlot, Provider, RadarItem, RadarStatus, StreakPause, TableName } from "./types";
+import { GLOBAL_SCOPE, PROVEN_AT, isGlobal, ruleKey, samePost, sortRules } from "./learningMemory";
+import type { FeedItem, Idea, IdeaStatus, LearningRule, PostLearning, PostingSlot, Provider, RadarItem, RadarStatus, RuleConfidence, StreakPause, TableName } from "./types";
 
 /**
  * Storage bridge. Inside the Tauri Mac app every call goes to the Rust core
@@ -248,6 +249,124 @@ export async function setStreakPauses(pauses: StreakPause[]): Promise<StreakPaus
   return rhythmChanged(pauses);
 }
 
+// ---------- Learning memory: post-mortems and playbook rules. The fallback follows memory.rs. ----------
+
+/** Fired in this window after a post-mortem or a rule changes. */
+export const MEMORY_CHANGED_EVENT = "perch:memory-changed";
+
+function memoryChanged<T>(value: T): T {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(MEMORY_CHANGED_EVENT));
+  return value;
+}
+
+export async function listPostLearnings(): Promise<PostLearning[]> {
+  if (isTauri()) return invoke<PostLearning[]>("list_post_learnings");
+  return lsList<PostLearning>("post_learnings").sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
+/** Creates a post-mortem or updates the given fields. Without an id, the one already saved for the same post is updated. */
+export async function upsertPostLearning(learning: Partial<PostLearning>): Promise<PostLearning> {
+  if (isTauri()) return memoryChanged(await invoke<PostLearning>("upsert_post_learning", { learning }));
+  const rows = lsList<PostLearning>("post_learnings");
+  const old = learning.id
+    ? rows.find((l) => l.id === learning.id)
+    : learning.outcome === "note"
+      ? undefined
+      : rows.find((l) => l.outcome !== "note" && ((learning.post_id && l.post_id === learning.post_id) || samePost(l.post_url, learning.post_url)));
+  const now = new Date().toISOString();
+  const base: PostLearning = old ?? {
+    id: "lesson-" + crypto.randomUUID(), post_id: null, post_url: "", post_excerpt: "", pillar: "", outcome: "note", views: 0, median_views: 0,
+    audience_fit: "", hook_and_fold: "", media_and_format: "", cta_and_tone: "", timing: "", summary: "", next_time: "", created_at: now, updated_at: now,
+  };
+  const saved: PostLearning = { ...base, ...defined(learning), id: old?.id ?? learning.id ?? base.id, updated_at: now };
+  saved.summary = saved.summary.trim();
+  if (!saved.summary) throw new Error("post-mortem summary is empty");
+  lsPut("post_learnings", [...rows.filter((l) => l.id !== saved.id), saved]);
+  return memoryChanged(saved);
+}
+
+export async function deletePostLearning(id: string): Promise<void> {
+  if (isTauri()) await invoke<void>("delete_post_learning", { id });
+  else lsPut("post_learnings", lsList<PostLearning>("post_learnings").filter((l) => l.id !== id));
+  memoryChanged(undefined);
+}
+
+export async function listLearningRules(): Promise<LearningRule[]> {
+  if (isTauri()) return invoke<LearningRule[]>("list_learning_rules");
+  return sortRules(lsList<LearningRule>("learning_rules"));
+}
+
+function saveRule(rule: LearningRule): LearningRule {
+  lsPut("learning_rules", [...lsList<LearningRule>("learning_rules").filter((r) => r.id !== rule.id), rule]);
+  return memoryChanged(rule);
+}
+
+/** Creates a rule or updates the given fields. A new rule that repeats a saved one word for word strengthens that one. */
+export async function upsertLearningRule(rule: Partial<LearningRule>): Promise<LearningRule> {
+  if (isTauri()) return memoryChanged(await invoke<LearningRule>("upsert_learning_rule", { rule }));
+  const rows = lsList<LearningRule>("learning_rules");
+  const old = rows.find((r) => r.id === rule.id);
+  const now = new Date().toISOString();
+  const base: LearningRule = old ?? {
+    id: "rule-" + crypto.randomUUID(), polarity: "avoid", scope: GLOBAL_SCOPE, rule: "", rationale: "", trigger_type: "none", trigger_value: "",
+    confidence: "emerging", evidence_count: 1, evidence_post_urls: [], created_at: now, updated_at: now,
+  };
+  const next: LearningRule = { ...base, ...defined(rule), updated_at: now };
+  next.rule = next.rule.trim();
+  if (!ruleKey(next.rule)) throw new Error("rule text is empty");
+  if (isGlobal(next.scope)) next.scope = GLOBAL_SCOPE;
+  if (next.trigger_type !== "none" && next.polarity !== "avoid") throw new Error("a Memory Guard trigger only works on an avoid rule");
+  if (next.trigger_type !== "keywords") next.trigger_value = "";
+  else if (!next.trigger_value.split(",").some((w) => w.trim())) throw new Error("a keywords trigger needs at least one phrase");
+  next.evidence_post_urls = next.evidence_post_urls.filter((e, i, all) => e.trim() && all.findIndex((x) => samePost(x, e)) === i);
+  if (!rule.id) {
+    const same = rows.find((r) => r.polarity === next.polarity && r.scope === next.scope && ruleKey(r.rule) === ruleKey(next.rule));
+    if (same) {
+      let saved = same;
+      for (const link of next.evidence_post_urls) saved = await strengthenLearningRule(same.id, link);
+      return saved;
+    }
+  }
+  next.evidence_count = Math.max(1, next.evidence_count, next.evidence_post_urls.length);
+  if (!old && !rule.confidence && next.evidence_count >= PROVEN_AT) next.confidence = "proven";
+  return saveRule(next);
+}
+
+/** One more post confirms the rule. The same post never counts twice, and an emerging rule becomes proven at 2. */
+export async function strengthenLearningRule(id: string, evidenceUrl: string | null = null): Promise<LearningRule> {
+  if (isTauri()) return memoryChanged(await invoke<LearningRule>("strengthen_learning_rule", { id, evidenceUrl }));
+  const old = lsList<LearningRule>("learning_rules").find((r) => r.id === id);
+  if (!old) throw new Error("no rule with id '" + id + "'");
+  const link = evidenceUrl?.trim();
+  if (link && old.evidence_post_urls.some((e) => samePost(e, link))) return old;
+  const evidence_count = old.evidence_count + 1;
+  return saveRule({
+    ...old,
+    evidence_count,
+    evidence_post_urls: link ? [...old.evidence_post_urls, link] : old.evidence_post_urls,
+    confidence: old.confidence === "emerging" && evidence_count >= PROVEN_AT ? "proven" : old.confidence,
+    updated_at: new Date().toISOString(),
+  });
+}
+
+export async function setLearningRuleConfidence(id: string, confidence: RuleConfidence): Promise<LearningRule> {
+  if (isTauri()) return memoryChanged(await invoke<LearningRule>("set_learning_rule_confidence", { id, confidence }));
+  const old = lsList<LearningRule>("learning_rules").find((r) => r.id === id);
+  if (!old) throw new Error("no rule with id '" + id + "'");
+  return saveRule({ ...old, confidence, updated_at: new Date().toISOString() });
+}
+
+/** Back from retired, at the confidence its evidence supports. */
+export function restoreLearningRule(rule: Pick<LearningRule, "id" | "evidence_count">): Promise<LearningRule> {
+  return setLearningRuleConfidence(rule.id, rule.evidence_count >= PROVEN_AT ? "proven" : "emerging");
+}
+
+export async function deleteLearningRule(id: string): Promise<void> {
+  if (isTauri()) await invoke<void>("delete_learning_rule", { id });
+  else lsPut("learning_rules", lsList<LearningRule>("learning_rules").filter((r) => r.id !== id));
+  memoryChanged(undefined);
+}
+
 /** Fired after code outside a module's own useRows changed drafts or posts, so open lists reload. */
 export const ROWS_CHANGED_EVENT = "perch:rows-changed";
 
@@ -269,6 +388,8 @@ export async function exportBackup(): Promise<Record<string, unknown>> {
   out.posting_slots = await listPostingSlots();
   out.reply_radar = await listReplyRadar();
   out.streak_pauses = await getStreakPauses();
+  out.post_learnings = await listPostLearnings();
+  out.learning_rules = await listLearningRules();
   return out;
 }
 

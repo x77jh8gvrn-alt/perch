@@ -3,6 +3,7 @@ pub mod db;
 mod feeds;
 mod grok;
 pub mod ideas;
+pub mod memory;
 pub mod plans;
 pub mod cli;
 pub mod reviews;
@@ -287,6 +288,48 @@ fn set_streak_pauses(state: State<'_, Db>, pauses: Value) -> Result<Value, Strin
     rhythm::set_streak_pauses(&*lock(&state)?, &pauses)
 }
 
+// ---- Learning memory: post-mortems and playbook rules ----
+
+#[tauri::command]
+fn list_post_learnings(state: State<'_, Db>) -> Result<Vec<Value>, String> {
+    memory::list_learnings(&*lock(&state)?)
+}
+
+#[tauri::command]
+fn upsert_post_learning(state: State<'_, Db>, learning: Map<String, Value>) -> Result<Value, String> {
+    memory::upsert_learning(&*lock(&state)?, &learning)
+}
+
+#[tauri::command]
+fn delete_post_learning(state: State<'_, Db>, id: String) -> Result<(), String> {
+    memory::delete_learning(&*lock(&state)?, &id)
+}
+
+#[tauri::command]
+fn list_learning_rules(state: State<'_, Db>) -> Result<Vec<Value>, String> {
+    memory::list_rules(&*lock(&state)?)
+}
+
+#[tauri::command]
+fn upsert_learning_rule(state: State<'_, Db>, rule: Map<String, Value>) -> Result<Value, String> {
+    memory::upsert_rule(&*lock(&state)?, &rule)
+}
+
+#[tauri::command]
+fn strengthen_learning_rule(state: State<'_, Db>, id: String, evidence_url: Option<String>) -> Result<Value, String> {
+    memory::strengthen_rule(&*lock(&state)?, &id, evidence_url.as_deref())
+}
+
+#[tauri::command]
+fn set_learning_rule_confidence(state: State<'_, Db>, id: String, confidence: String) -> Result<Value, String> {
+    memory::set_rule_confidence(&*lock(&state)?, &id, &confidence)
+}
+
+#[tauri::command]
+fn delete_learning_rule(state: State<'_, Db>, id: String) -> Result<(), String> {
+    memory::delete_rule(&*lock(&state)?, &id)
+}
+
 // ---- Visuals attached to drafts ----
 
 fn app_data(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
@@ -500,6 +543,14 @@ pub fn run() {
             delete_reply_radar,
             get_streak_pauses,
             set_streak_pauses,
+            list_post_learnings,
+            upsert_post_learning,
+            delete_post_learning,
+            list_learning_rules,
+            upsert_learning_rule,
+            strengthen_learning_rule,
+            set_learning_rule_confidence,
+            delete_learning_rule,
             save_draft_visual,
             read_draft_visual,
             remove_unused_visual,

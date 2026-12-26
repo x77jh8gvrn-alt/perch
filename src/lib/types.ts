@@ -176,6 +176,53 @@ export interface BatchReview {
   created_at: string;
 }
 
+export type LearningOutcome = "flop" | "winner" | "note";
+
+/** A post-mortem of one post. Mirrors post_learnings in memory.rs. */
+export interface PostLearning {
+  id: string;
+  /** published_posts.id as text. */
+  post_id: string | null;
+  post_url: string;
+  post_excerpt: string;
+  pillar: string;
+  outcome: LearningOutcome;
+  views: number;
+  median_views: number;
+  audience_fit: string;
+  hook_and_fold: string;
+  media_and_format: string;
+  cta_and_tone: string;
+  timing: string;
+  summary: string;
+  next_time: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type RulePolarity = "avoid" | "repeat" | "experiment";
+export type RuleTrigger = "none" | "share_cta" | "long_fold" | "keywords";
+export type RuleConfidence = "emerging" | "proven" | "retired";
+
+/** One rule of the Account Playbook. Mirrors learning_rules in memory.rs. */
+export interface LearningRule {
+  id: string;
+  polarity: RulePolarity;
+  /** "global" or the exact name of a pillar. */
+  scope: string;
+  rule: string;
+  rationale: string;
+  trigger_type: RuleTrigger;
+  /** Comma-separated phrases when trigger_type is "keywords". */
+  trigger_value: string;
+  confidence: RuleConfidence;
+  evidence_count: number;
+  /** Links to the posts behind the rule, or their Perch or X ids. */
+  evidence_post_urls: string[];
+  created_at: string;
+  updated_at: string;
+}
+
 export type Provider = "xai" | "openai" | "anthropic" | "ollama";
 
 export interface FeedItem {

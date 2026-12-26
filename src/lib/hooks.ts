@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { IDEAS_CHANGED_EVENT, RHYTHM_CHANGED_EVENT, ROWS_CHANGED_EVENT, X_PUBLISH_CHANGED_EVENT, deleteRow, getStreakPauses, listIdeas, listPostingSlots, listReplyRadar, listRows, upsertRow, xPublishStatus, type XPublishStatus } from "./storage";
+import { IDEAS_CHANGED_EVENT, MEMORY_CHANGED_EVENT, RHYTHM_CHANGED_EVENT, ROWS_CHANGED_EVENT, X_PUBLISH_CHANGED_EVENT, deleteRow, getStreakPauses, listIdeas, listLearningRules, listPostLearnings, listPostingSlots, listReplyRadar, listRows, upsertRow, xPublishStatus, type XPublishStatus } from "./storage";
 import type { Idea, TableName } from "./types";
 import { subscribeDbChanges } from "./dbReload";
 
@@ -85,7 +85,7 @@ export function useIdeas() {
 }
 
 /** Live list that reloads after changes in this window and after perch-cli writes. */
-function useRhythmList<T>(load: () => Promise<T[]>) {
+function useLiveList<T>(load: () => Promise<T[]>, event: string) {
   const [rows, setRows] = useState<T[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -105,20 +105,22 @@ function useRhythmList<T>(load: () => Promise<T[]>) {
     };
     const onChange = () => void reload();
     onChange();
-    window.addEventListener(RHYTHM_CHANGED_EVENT, onChange);
+    window.addEventListener(event, onChange);
     const off = subscribeDbChanges(onChange);
     return () => {
       live = false;
-      window.removeEventListener(RHYTHM_CHANGED_EVENT, onChange);
+      window.removeEventListener(event, onChange);
       off();
     };
-  }, [load]);
+  }, [load, event]);
   return { rows, loading, error };
 }
 
-export const usePostingSlots = () => useRhythmList(listPostingSlots);
-export const useReplyRadar = () => useRhythmList(listReplyRadar);
-export const useStreakPauses = () => useRhythmList(getStreakPauses);
+export const usePostingSlots = () => useLiveList(listPostingSlots, RHYTHM_CHANGED_EVENT);
+export const useReplyRadar = () => useLiveList(listReplyRadar, RHYTHM_CHANGED_EVENT);
+export const useStreakPauses = () => useLiveList(getStreakPauses, RHYTHM_CHANGED_EVENT);
+export const useLearningRules = () => useLiveList(listLearningRules, MEMORY_CHANGED_EVENT);
+export const usePostLearnings = () => useLiveList(listPostLearnings, MEMORY_CHANGED_EVENT);
 
 const X_PUBLISH_OFF: XPublishStatus = { enabled: false, auth: null, saved: [] };
 
