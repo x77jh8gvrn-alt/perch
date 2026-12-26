@@ -180,6 +180,23 @@ export async function turnIdeaIntoDraft(idea: Idea): Promise<number> {
   return draft.id;
 }
 
+/** Text for Studio's idea field. */
+export function ideaSeedText(idea: Pick<Idea, "title" | "notes">): string {
+  return joinNotes(idea.title, idea.notes);
+}
+
+/** The idea Start Post opens: the one touched last, so an unfinished one is resumed. Null when none is open. */
+export function topIdea(ideas: Idea[]): Idea | null {
+  return openIdeas(ideas)[0] ?? null;
+}
+
+/** The idea's draft, created the first time. A published draft is not reopened: the idea gets a new one. */
+export async function openIdeaDraft(idea: Idea, drafts: Draft[]): Promise<{ id: number; created: boolean }> {
+  const linked = linkedDraft(idea, drafts);
+  if (linked && linked.status !== "published") return { id: linked.id, created: false };
+  return { id: await turnIdeaIntoDraft(idea), created: true };
+}
+
 export function ideaStatusForDraft(status: Draft["status"]): IdeaStatus {
   return status === "published" ? "posted" : status === "ready" ? "ready" : "drafting";
 }

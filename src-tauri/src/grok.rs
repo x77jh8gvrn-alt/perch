@@ -554,6 +554,25 @@ pub async fn refresh_metrics(key: &str, handle: &str, model: Option<String>) -> 
     Ok(out)
 }
 
+/// The post with this id in a metrics answer. Any other post is ignored, so numbers never come from a different one.
+pub fn pick_post(posts: Vec<MetricPost>, id: &str) -> Option<MetricPost> {
+    posts.into_iter().find(|p| crate::x_fetch::parse_post_url(&p.url).is_some_and(|r| r.id == id))
+}
+
+/// Current counts of one post, for posts whose views X's public endpoints do not show.
+pub async fn post_stats(key: &str, post: &crate::x_fetch::PostRef, model: Option<String>) -> Result<MetricPost, String> {
+    let model = model_of(&model);
+    let url = post.url();
+    let prompt = format!(
+        "Use X Search to open this one X post and report its full text and current engagement: {url}\n\
+         Return JSON: {{\"posts\": [{{\"body\" (the full text), \"url\" (the same link), \"published_at\" (ISO 8601 or null), \"views\", \"likes\", \"replies\", \"reposts\", \"bookmarks\"}}]}}. Return an empty list if you cannot find that exact post."
+    );
+    let handles: Vec<String> = post.handle.iter().cloned().collect();
+    let resp = call(key, &build_request(&model, JSON_RULE, &prompt, None, &handles, 3)).await?;
+    let found = parse_metrics(&extract_output_text(&resp)?, post.handle.as_deref().unwrap_or(""))?;
+    pick_post(found.posts, &post.id).ok_or_else(|| "Grok could not find this post.".to_string())
+}
+
 /// Generates a structured growth plan bundle (perch.plan.v1 shape) from a live X audit.
 pub async fn generate_plan(key: &str, input: PlanGenInput) -> Result<Value, String> {
     let h = clean_handle(&input.handle);
@@ -600,6 +619,14 @@ pub async fn generate_plan(key: &str, input: PlanGenInput) -> Result<Value, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn post_stats_only_accept_the_requested_post() {
+        let r = parse_metrics(r#"{"posts": [{"url": "https://x.com/a/status/11", "views": 5}, {"url": "https://twitter.com/b/status/22?s=20", "views": "1.2K"}]}"#, "b").unwrap();
+        assert_eq!(pick_post(r.posts, "22").unwrap().views, Some(1200));
+        let r = parse_metrics(r#"{"posts": [{"url": "https://x.com/a/status/11", "views": 5}]}"#, "b").unwrap();
+        assert!(pick_post(r.posts, "22").is_none());
+    }
 
     #[test]
     fn extracts_output_text_from_message_items() {

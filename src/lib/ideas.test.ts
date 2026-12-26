@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { draftFromIdea, filterIdeas, groupIdeas, ideaFromCapture, ideaFromFeed, ideaFromScout, ideaStatusForDraft, linkedDraft, savedSourceUrls, syncIdeaForDraft, titleFromUrl, turnIdeaIntoDraft } from "./ideas";
+import { draftFromIdea, filterIdeas, groupIdeas, ideaFromCapture, ideaFromFeed, ideaFromScout, ideaSeedText, ideaStatusForDraft, linkedDraft, openIdeaDraft, savedSourceUrls, syncIdeaForDraft, titleFromUrl, topIdea, turnIdeaIntoDraft } from "./ideas";
 import { isQuickCaptureKey } from "./quickCapture";
 import { deleteIdea, exportBackup, listIdeas, listRows, updateIdeaStatus, upsertIdea } from "./storage";
 import type { Draft, Idea } from "./types";
@@ -93,6 +93,21 @@ describe("browser storage", () => {
   beforeEach(() => {
     const data = new Map<string, string>();
     vi.stubGlobal("localStorage", { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) });
+  });
+
+  it("Start Post opens the idea touched last, and resumes its draft", async () => {
+    expect(topIdea([])).toBeNull();
+    expect(topIdea([idea({ id: "p", status: "posted", updated_at: "2026-12-09" })])).toBeNull();
+    expect(topIdea([idea({ id: "a" }), idea({ id: "b", updated_at: "2026-12-05" })])?.id).toBe("b");
+    expect(ideaSeedText({ title: "T", notes: "N" })).toContain("T");
+
+    const saved = await upsertIdea({ title: "Honey", notes: "for a boiler" });
+    const first = await openIdeaDraft(saved, []);
+    expect(first.created).toBe(true);
+    const linked = (await listIdeas())[0];
+    const drafts = await listRows<Draft>("drafts");
+    expect(await openIdeaDraft(linked, drafts)).toEqual({ id: first.id, created: false });
+    expect((await openIdeaDraft(linked, drafts.map((d) => ({ ...d, status: "published" as const })))).created).toBe(true);
   });
 
   it("creates, partially updates, moves and deletes ideas", async () => {

@@ -9,6 +9,7 @@ pub mod reviews;
 pub mod rhythm;
 mod secrets;
 pub mod visuals;
+pub mod x_fetch;
 pub mod xpost;
 
 use db::Db;
@@ -81,6 +82,19 @@ fn secret_delete(provider: String) -> Result<(), String> {
 #[tauri::command]
 async fn fetch_feed(url: String) -> Result<Vec<feeds::FeedItem>, String> {
     feeds::fetch(&url).await
+}
+
+/// Text, author, time and public counts of an X post, read from its link without an API key.
+#[tauri::command]
+async fn fetch_x_post(url: String) -> Result<x_fetch::FetchedPost, String> {
+    x_fetch::fetch(&url).await
+}
+
+/// Views and other counts of one post through Grok Live X Search. Uses the xAI key, so it only runs when asked.
+#[tauri::command]
+async fn grok_post_stats(url: String, model: Option<String>) -> Result<grok::MetricPost, String> {
+    let post = x_fetch::parse_post_url(&url).ok_or("that is not a link to an X post")?;
+    grok::post_stats(&xai_key()?, &post, model).await
 }
 
 #[tauri::command]
@@ -454,6 +468,8 @@ pub fn run() {
             secret_exists,
             secret_delete,
             fetch_feed,
+            fetch_x_post,
+            grok_post_stats,
             ai_generate,
             grok_scout_x,
             grok_audit_handle,

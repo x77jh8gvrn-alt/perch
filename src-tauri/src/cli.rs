@@ -1,7 +1,7 @@
 //! Local perch-cli agent bridge. Reads and writes the same SQLite database as the
 //! Perch GUI, reusing the app's migrations (db) and perch.plan.v1 import (plans).
 
-use crate::{db, ideas, plans, reviews, rhythm};
+use crate::{db, ideas, plans, reviews, rhythm, x_fetch};
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -31,7 +31,11 @@ COMMANDS:
   draft list [--status draft|ready|published]
   draft add --text \"...\" [--pillar P] [--kind K] [--status S] [--planned-at ISO]
             [--format text|image|quote|thread] [--parent-post ID]
+            [--idea-id ID] [--first-reply TEXT_OR_URL]
                                            --parent-post links a V2 to the post it repeats
+                                           --idea-id links the draft and its Idea Bank card (a unique id prefix
+                                           works). The idea's pillar and source link are used unless you give others.
+                                           --first-reply is the link or text for the first reply under the post
   idea list [--status idea|drafting|ready|posted] [--pillar P] [--source S]
   idea add --title \"...\" [--notes N] [--pillar P] [--source-url URL] [--status S]
            [--source manual|scout|rss|reply|measure|quick-capture]
@@ -58,7 +62,7 @@ COMMANDS:
   metrics log [--date YYYY-MM-DD] [--followers N] [--replies N] [--originals N]
   metrics list                             List logged daily metrics
   snapshot ...                             Alias for metrics log
-  help                                     Show this help
+  help                                     Show this help. Every command also takes --help, for example: draft --help
 ";
 
 struct Args {
@@ -539,8 +543,17 @@ fn draft_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out,
             Ok(Out { json: json!(rows), text })
         }
         "add" => {
-            let text_arg = take_opt(&mut args, "--text")?.or_else(|| if args.is_empty() { None } else { Some(args.join(" ")) });
-            let pillar = take_opt(&mut args, "--pillar")?;
+            let text_flag = take_opt(&mut args, "--text")?;
+            let idea = match take_opt(&mut args, "--idea-id")? {
+                Some(id) => {
+                    let id = ideas::resolve_id(conn, &id)?;
+                    ideas::list(conn)?.into_iter().find(|i| i["id"].as_str() == Some(id.as_str()))
+                }
+                None => None,
+            };
+            let idea_text = |key: &str| idea.as_ref().and_then(|i| i[key].as_str()).map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+            let first_reply = take_opt(&mut args, "--first-reply")?.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+            let pillar = take_opt(&mut args, "--pillar")?.or_else(|| idea_text("pillar"));
             let kind = take_opt(&mut args, "--kind")?;
             let status = take_opt(&mut args, "--status")?.unwrap_or_else(|| "draft".into());
             let planned = take_opt(&mut args, "--planned-at")?;
@@ -552,15 +565,36 @@ fn draft_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out,
                 Some(p) => json!(s(&reviews::find_post(conn, &p)?["id"])),
                 None => Value::Null,
             };
-            let body = text_arg.ok_or("usage: perch-cli draft add --text \"...\" [--pillar P] [--kind K] [--status S]")?;
+            let body = match text_flag {
+                Some(t) => {
+                    no_extra(&args)?;
+                    t
+                }
+                None if args.is_empty() => return Err("usage: perch-cli draft add --text \"...\" [--pillar P] [--kind K] [--status S] [--idea-id ID] [--first-reply T]".into()),
+                None => match args.iter().find(|a| a.starts_with("--")) {
+                    Some(flag) => return Err(format!("unexpected argument '{flag}'")),
+                    None => args.join(" "),
+                },
+            };
             if body.trim().is_empty() {
                 return Err("draft text is empty".into());
             }
             if !["draft", "ready", "published"].contains(&status.as_str()) {
                 return Err(format!("--status must be draft, ready, or published, got '{status}'"));
             }
+            let quote = kind.as_deref().map(str::trim) == Some("quote") || format == "quote";
+            if quote && first_reply.is_some() {
+                return Err("a quote draft keeps the link of the post it quotes, so it cannot take --first-reply. Use --idea-id to quote the idea's source post".into());
+            }
+            // An idea saved in Measure repeats one of the user's own posts: link it as the original, as Studio does.
+            let repeats = idea.as_ref().filter(|i| i["source"] == "measure").and_then(|i| x_fetch::parse_post_url(i["source_url"].as_str()?)).map(|p| p.id);
+            let parent = if parent.is_null() { json!(repeats) } else { parent };
+            // source_url is the quoted post on quote drafts, and Studio's first-reply field on every other draft.
+            let source_url = first_reply.or_else(|| if repeats.is_some() { None } else { idea_text("source_url") });
             // Studio stores a pillar selection as angle "pillar:<name>"; otherwise angle is the post kind.
+            // A quote keeps its kind, because Studio needs it to know what source_url means.
             let angle = match (&pillar, &kind) {
+                _ if quote => Some("quote".to_string()),
                 (Some(p), _) => Some(format!("pillar:{}", p.trim())),
                 (None, Some(k)) => Some(k.trim().to_string()),
                 _ => None,
@@ -577,8 +611,30 @@ fn draft_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<Out,
             row.insert("planned_at".into(), planned.map(Value::String).unwrap_or(Value::Null));
             row.insert("created_at".into(), json!(ts));
             row.insert("updated_at".into(), json!(ts));
-            let saved = db::upsert(conn, "drafts", &row)?;
-            let text = format!("Added draft #{} ({})\n", saved["id"], s(&saved["status"]));
+            row.insert("source_url".into(), json!(source_url));
+            let idea_id = idea_text("id");
+            row.insert("idea_id".into(), json!(idea_id));
+            // The draft and the card's link are written together or not at all.
+            let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+            let mut saved = db::upsert(&tx, "drafts", &row)?;
+            let mut text = format!("Added draft #{} ({})\n", saved["id"], s(&saved["status"]));
+            if let Some(id) = &idea_id {
+                let card = match status.as_str() {
+                    "published" => "posted",
+                    "ready" => "ready",
+                    _ => "drafting",
+                };
+                let mut link = Map::new();
+                link.insert("id".into(), json!(id));
+                link.insert("linked_draft_id".into(), json!(s(&saved["id"])));
+                link.insert("status".into(), json!(card));
+                ideas::upsert(&tx, &link)?;
+                text.push_str(&format!("Linked to idea {id} ({card})\n"));
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+            if !quote {
+                saved["first_reply"] = saved["source_url"].clone();
+            }
             Ok(Out { json: saved, text })
         }
         other => Err(format!("unknown draft command '{other}' (list, add)")),
@@ -911,6 +967,40 @@ fn metrics_cmd(conn: &Connection, sub: &str, args: Vec<String>) -> Result<Out, S
     }
 }
 
+/// True for "draft --help", "draft add -h", "draft help" and the like. It is checked before anything is read or
+/// written, so asking for help never adds a row. Text that really is "--help" can be given as --text=--help.
+fn wants_help(rest: &[String]) -> bool {
+    let tail = rest.get(1..).unwrap_or_default();
+    tail.iter().any(|a| a == "--help" || a == "-h") || (tail.len() <= 2 && tail.last().is_some_and(|a| a == "help"))
+}
+
+/// The lines of HELP about one command, or all of HELP when it has no lines of its own.
+fn help_for(cmd: &str) -> String {
+    let name = match cmd {
+        "milestones" | "drafts" | "ideas" | "slots" | "reviews" => cmd.trim_end_matches('s'),
+        "replies" => "reply",
+        "audit" => "review",
+        "snapshot" => "metrics",
+        other => other,
+    };
+    let mut own = false;
+    let mut out = String::new();
+    for line in HELP.lines().skip_while(|l| *l != "COMMANDS:").skip(1) {
+        // Commands are indented by two spaces and their details by more.
+        if !line.starts_with("   ") {
+            own = line.split_whitespace().next() == Some(name);
+        }
+        if own {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    if out.is_empty() {
+        return HELP.to_string();
+    }
+    format!("USAGE:\n  perch-cli [--db <path>] [--json] {name} ...\n\nCOMMANDS:\n{out}\nRun perch-cli help for every command.\n")
+}
+
 /// Runs one CLI invocation. Returns (stdout, exit_code).
 pub fn run_cli(argv: &[String]) -> (String, i32) {
     let args = match split_args(argv) {
@@ -923,6 +1013,9 @@ pub fn run_cli(argv: &[String]) -> (String, i32) {
     let cmd = rest.first().map(|s| s.as_str()).unwrap_or("help");
     if matches!(cmd, "help" | "--help" | "-h") {
         return (HELP.to_string(), 0);
+    }
+    if wants_help(&rest) {
+        return (help_for(cmd), 0);
     }
     if cmd == "--version" || cmd == "version" {
         return (format!("perch-cli {}\n", env!("CARGO_PKG_VERSION")), 0);
@@ -1227,6 +1320,90 @@ mod tests {
         let (d, c) = run(&dbp, &["draft", "add", "--text", "again", "--parent-post", "1990", "--format", "image"]);
         assert_eq!((c, d["parent_post_id"].as_str(), d["format"].as_str()), (0, Some("7"), Some("image")));
         assert_eq!(run(&dbp, &["draft", "add", "--text", "again", "--parent-post", "404"]).1, 1);
+        let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
+    }
+
+    #[test]
+    fn asking_for_help_never_writes() {
+        let dbp = temp_db("help");
+        for args in [
+            vec!["draft", "--help"],
+            vec!["draft", "-h"],
+            vec!["draft", "help"],
+            vec!["draft", "add", "--help"],
+            vec!["draft", "add", "-h"],
+            vec!["draft", "add", "help"],
+            vec!["draft", "add", "--text", "--help"],
+            vec!["drafts", "add", "--pillar", "Build", "--help"],
+        ] {
+            let mut argv = vec!["--db".to_string(), dbp.to_string_lossy().into_owned()];
+            argv.extend(args.iter().map(|a| a.to_string()));
+            let (out, code) = run_cli(&argv);
+            assert_eq!(code, 0, "{args:?}");
+            assert!(out.contains("draft add --text") && out.contains("--idea-id"), "{args:?}: {out}");
+            assert!(!out.contains("idea delete"), "only the command's own lines: {out}");
+        }
+        assert!(!dbp.exists(), "help does not even create the database");
+        for cmd in ["status", "plan", "milestone", "checklist", "draft", "idea", "slot", "reply", "review", "audit", "metrics", "snapshot", "ideas", "replies"] {
+            let (out, code) = run_cli(&[cmd.into(), "--help".into()]);
+            assert_eq!(code, 0, "{cmd}");
+            assert!(out.starts_with("USAGE:"), "{cmd}: {out}");
+        }
+        // The word can still be used inside a real draft.
+        let (d, c) = run(&dbp, &["draft", "add", "--text", "I needed help"]);
+        assert_eq!((c, d["body"].as_str()), (0, Some("I needed help")));
+        let (d, c) = run(&dbp, &["draft", "add", "--text=--help"]);
+        assert_eq!((c, d["body"].as_str()), (0, Some("--help")));
+        assert_eq!(run(&dbp, &["draft", "list"]).0.as_array().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
+    }
+
+    #[test]
+    fn draft_add_links_the_idea_and_fills_the_first_reply() {
+        let dbp = temp_db("idea-link");
+        let link = "https://x.com/someone/status/2136536504239562773";
+        let (i, c) = run(&dbp, &["idea", "add", "--title", "Notarize or not", "--pillar", "Build", "--source", "scout", "--source-url", link]);
+        assert_eq!(c, 0, "{i}");
+        let id = s(&i["id"]);
+        let card = |id: &str| run(&dbp, &["idea", "list"]).0.as_array().unwrap().iter().find(|x| x["id"] == id).unwrap().clone();
+
+        // The idea fills what is not given.
+        let (d, c) = run(&dbp, &["draft", "add", "--text", "Body", "--idea-id", &id]);
+        assert_eq!(c, 0, "{d}");
+        assert_eq!((d["idea_id"].as_str(), d["pillar"].as_str(), d["angle"].as_str()), (Some(id.as_str()), Some("Build"), Some("pillar:Build")));
+        assert_eq!((d["source_url"].as_str(), d["first_reply"].as_str()), (Some(link), Some(link)));
+        assert_eq!((card(&id)["linked_draft_id"].as_str(), card(&id)["status"].as_str()), (Some(s(&d["id"]).as_str()), Some("drafting")));
+
+        // Given values win, and the card follows the newest draft and its status.
+        let (d, c) = run(&dbp, &["draft", "add", "--text", "Body 2", "--idea-id", &id[..id.len() - 2], "--first-reply", "Source: https://example.com", "--pillar", "Other", "--status", "ready"]);
+        assert_eq!(c, 0, "{d}");
+        assert_eq!((d["first_reply"].as_str(), d["pillar"].as_str()), (Some("Source: https://example.com"), Some("Other")));
+        assert_eq!((card(&id)["linked_draft_id"].as_str(), card(&id)["status"].as_str()), (Some(s(&d["id"]).as_str()), Some("ready")));
+        assert_eq!(card(&id)["title"], "Notarize or not");
+
+        // A quote points at the idea's post and stays a quote with a pillar.
+        let (d, c) = run(&dbp, &["draft", "add", "--text", "Q", "--kind", "quote", "--idea-id", &id]);
+        assert_eq!((c, d["angle"].as_str(), d["source_url"].as_str(), d["pillar"].as_str()), (0, Some("quote"), Some(link), Some("Build")));
+        assert!(d.get("first_reply").is_none());
+
+        // An idea from Measure links the original post instead of putting it in the first reply.
+        let (m, _) = run(&dbp, &["idea", "add", "--title", "Again", "--source", "measure", "--source-url", "https://x.com/i/status/1990"]);
+        let (d, _) = run(&dbp, &["draft", "add", "--text", "V2", "--idea-id", &s(&m["id"])]);
+        assert_eq!((d["parent_post_id"].as_str(), d["source_url"].is_null()), (Some("1990"), true));
+
+        // --first-reply works on its own, and mistakes write nothing.
+        let (d, c) = run(&dbp, &["draft", "add", "--text", "Solo", "--first-reply=https://example.com/a"]);
+        assert_eq!((c, d["source_url"].as_str(), d["idea_id"].is_null()), (0, Some("https://example.com/a"), true));
+        let before = run(&dbp, &["draft", "list"]).0.as_array().unwrap().len();
+        for bad in [
+            vec!["draft", "add", "--text", "x", "--idea-id", "missing"],
+            vec!["draft", "add", "--text", "x", "--first-reply"],
+            vec!["draft", "add", "--text", "x", "--first-repply", "y"],
+            vec!["draft", "add", "--text", "x", "--kind", "quote", "--first-reply", "y"],
+        ] {
+            assert_eq!(run(&dbp, &bad).1, 1, "{bad:?}");
+        }
+        assert_eq!(run(&dbp, &["draft", "list"]).0.as_array().unwrap().len(), before);
         let _ = std::fs::remove_dir_all(dbp.parent().unwrap());
     }
 

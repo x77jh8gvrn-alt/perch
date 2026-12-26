@@ -311,7 +311,7 @@ export async function importPlanBundle(input: unknown): Promise<ImportResult> {
   for (const m of bundle.milestones) {
     await upsertRow("plan_milestones", { ...m, done: m.done ? 1 : 0, plan_id: plan.id });
   }
-  const voice = await listRows<VoiceSample>("voice_samples");
+  const voice = (await listRows<VoiceSample>("voice_samples")).filter((v) => v.kind !== "style_inspiration");
   let voiceAdded = 0;
   for (const body of bundle.voice_samples) {
     if (voice.some((v) => v.body === body)) continue;
@@ -345,7 +345,8 @@ export async function exportPlanBundle(planId?: number): Promise<PlanBundle & { 
       sort_order: m.sort_order,
     }));
   const queries = (await listRows<ScoutItem>("scout_items")).filter((q) => q.source === "query").map((q) => ({ body: q.body, lane: q.lane }));
-  const voice = (await listRows<VoiceSample>("voice_samples")).map((v) => v.body);
+  // A plan's samples import as the user's own voice, so other people's posts stay out of it.
+  const voice = (await listRows<VoiceSample>("voice_samples")).filter((v) => v.kind !== "style_inspiration").map((v) => v.body);
   return {
     schema: BUNDLE_SCHEMA,
     app: "perch",

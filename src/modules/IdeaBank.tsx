@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { ExternalLink, LayoutGrid, List, PenLine, Plus, Search, Trash2 } from "lucide-react";
+import { ArrowRight, ExternalLink, LayoutGrid, List, PenLine, Plus, Search, Trash2 } from "lucide-react";
 import { Empty, Notice, errorMessage, fmtDate } from "../components/ui";
 import { PillarChips, PillarTag } from "../components/PillarChips";
 import { useLocalSetting, useRows, type useIdeas } from "../lib/hooks";
 import { deleteIdea, openExternal, updateIdeaStatus, upsertIdea } from "../lib/storage";
-import { IDEA_SOURCES, IDEA_STATUSES, filterIdeas, groupIdeas, linkedDraft, sourceLabel, turnIdeaIntoDraft, type IdeaFilter } from "../lib/ideas";
+import { IDEA_SOURCES, IDEA_STATUSES, filterIdeas, groupIdeas, ideaSeedText, linkedDraft, sourceLabel, turnIdeaIntoDraft, type IdeaFilter } from "../lib/ideas";
 import type { Pillar } from "../lib/plans";
 import type { Draft, Idea, IdeaStatus } from "../lib/types";
 
@@ -62,7 +62,7 @@ export function IdeaBank({ bank, pillars, onOpenDraft }: Props) {
       onDraft: () =>
         void guard(async () => {
           const id = draft ? draft.id : await turnIdeaIntoDraft(idea);
-          onOpenDraft(id, { context: [idea.title, idea.notes].filter(Boolean).join("\n\n"), label: "From your Idea Bank" });
+          onOpenDraft(id, { context: ideaSeedText(idea), label: "From your Idea Bank" });
         }),
     };
   };
@@ -184,7 +184,7 @@ function StatusSelect({ idea, onStatus }: { idea: Idea; onStatus: (s: IdeaStatus
 function IdeaButtons({ idea, hasDraft, onDraft, onDelete }: { idea: Idea } & Pick<CardActions, "hasDraft" | "onDraft" | "onDelete">) {
   return (
     <>
-      <button className="studio-mini-btn sc-primary" onClick={onDraft}><PenLine size={12} /> {hasDraft ? "Open draft" : "Turn into Studio draft"}</button>
+      <button className="studio-mini-btn sc-primary" onClick={onDraft}><PenLine size={12} /> {hasDraft ? "Open draft" : <>Send to Studio <ArrowRight size={12} /></>}</button>
       {idea.source_url && <button className="icon-btn" onClick={() => void openExternal(idea.source_url)} aria-label={"Open source of " + idea.title} title={idea.source_url}><ExternalLink size={13} /></button>}
       <button className="icon-btn" onClick={onDelete} aria-label={"Delete " + idea.title} title="Delete idea"><Trash2 size={13} /></button>
     </>

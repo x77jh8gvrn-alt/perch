@@ -366,6 +366,38 @@ export async function fetchFeed(url: string): Promise<FeedItem[]> {
   throw new Error("RSS fetching runs in the native app, where the Rust core fetches feeds without browser CORS limits. Run pnpm tauri dev.");
 }
 
+/** What could be read about an X post from its link. Mirrors FetchedPost in x_fetch.rs. */
+export interface FetchedPost {
+  id: string;
+  url: string;
+  /** Without the @. */
+  handle: string | null;
+  author_name: string;
+  text: string;
+  posted_at: string | null;
+  views: number | null;
+  likes: number | null;
+  replies: number | null;
+  reposts: number | null;
+  source: "syndication" | "oembed" | "link";
+  /** X cuts long posts, so the text may be incomplete. */
+  truncated: boolean;
+  /** Why the text is missing. */
+  note: string | null;
+}
+
+/** Reads a post's text, author, time and public counts. No API key needed. */
+export async function fetchXPost(url: string): Promise<FetchedPost> {
+  if (isTauri()) return invoke<FetchedPost>("fetch_x_post", { url });
+  throw new Error("Reading posts from X runs in the Mac app.");
+}
+
+/** Views and other counts of one post through Grok. Uses your xAI key. */
+export async function grokPostStats(url: string): Promise<GrokMetricPost> {
+  if (isTauri()) return invoke<GrokMetricPost>("grok_post_stats", { url });
+  throw new Error(NATIVE_ONLY);
+}
+
 export interface GenerateRequest {
   provider: Provider;
   model?: string | null;

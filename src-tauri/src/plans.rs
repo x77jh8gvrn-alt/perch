@@ -284,6 +284,7 @@ pub fn import_bundle(conn: &Connection, input: &Value) -> Result<Value, String> 
     }
     let existing_voice: Vec<String> = crate::db::list(&tx, "voice_samples")?
         .iter()
+        .filter(|v| v["kind"] != "style_inspiration")
         .filter_map(|v| v["body"].as_str().map(|s| s.to_string()))
         .collect();
     let mut voice_added = 0;
@@ -368,6 +369,8 @@ pub fn export_bundle(conn: &Connection, plan_id: Option<i64>) -> Result<Value, S
         .collect();
     let voice: Vec<Value> = crate::db::list(conn, "voice_samples")?
         .into_iter()
+        // A plan's samples import as the user's own voice, so other people's posts stay out of it.
+        .filter(|v| v["kind"] != "style_inspiration")
         .map(|v| json!({"body": v["body"], "is_top_post": v["is_top_post"].as_i64() == Some(1)}))
         .collect();
     Ok(json!({
@@ -485,7 +488,12 @@ mod tests {
         assert_eq!(plans.iter().filter(|p| p["is_active"] == 1).count(), 1);
         set_active(&conn, id).unwrap();
 
+        let mut style = Map::new();
+        style.insert("body".into(), json!("someone else's post"));
+        style.insert("kind".into(), json!("style_inspiration"));
+        crate::db::upsert(&conn, "voice_samples", &style).unwrap();
         let out = export_bundle(&conn, Some(id)).unwrap();
+        assert_eq!(out["voice_samples"].as_array().unwrap().len(), 1, "style inspirations are not exported as own voice");
         assert_eq!(out["schema"], BUNDLE_SCHEMA);
         assert_eq!(out["plan"]["handle"], "tester");
         assert_eq!(out["milestones"].as_array().unwrap().len(), 2);

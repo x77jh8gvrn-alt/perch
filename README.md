@@ -9,6 +9,7 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 ### 00 Plan (home)
 - Goal dashboard: Day X of N, follower progress from current to target, required vs. actual daily net pace, the linear target for today, and Today's Plan checklist (originals vs. daily target, 4-hour spacing, reply cap, this week's milestone).
 - **Streak and weekly goal** beside `Day X of N`. Each of today's originals links to its Rhythm slot or its Studio draft.
+- **Start Post X of Y** opens the top idea in your Idea Bank as the seed in Studio, or Scout when the bank is empty.
 - **Plan builder** for any creator: handle, starting followers, target, days, backstory, and niche pillars. Create it manually or click **Generate 90-Day Plan with Grok (Live X Audit)**, which audits the handle through Grok Live X Search and drafts phases, weekly milestones, pillars, bios, pinned intros, and hooks.
 - Phased roadmap with checkable weekly milestones saved in SQLite.
 - Pillars and hook bank, filterable by pillar, with **Open in Studio**.
@@ -21,15 +22,20 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 
 ### 01 Scout
 - **Run Live Grok X Scout**: Grok Live X Search across your active plan's pillars, saved queries, and watched accounts. Saved queries also run on their own with one click, or open in X search.
-- **Moving-Train Radar**: every post shows views per hour, a live countdown to its 2-hour audition mark, a 0-100 lane-fit score, and why it is worth quoting. Save it to the Idea Bank, or open a quote or an original in Studio.
+- **Moving-Train Radar**: every post shows views per hour, a live countdown to its 2-hour audition mark, a 0-100 lane-fit score, and why it is worth quoting. Save it to the Idea Bank, or use **Send to Studio** to start your own post from it. You can also quote it.
+- **Add a post you spotted**: paste an X post link and Perch reads the author, text, time, and public counts from X's embed data, with no API key. View counts are not in that data. Type them under **Edit details**, or click **Get views with Grok** if you have an xAI key.
+- **Save style to AI Voice** keeps a spotted post as a style inspiration, separate from your own voice.
 - **Auto-refresh** (off by default) runs Scout every 15 minutes while Perch is open and sends a notification when a post from a watched account or a strong lane climbs fast. Each run uses your xAI key.
 - **RSS to idea**: RSS and Atom headlines with one-click **Save as idea**, which keeps the headline and the article link.
-- **Idea Bank**: a board (Idea, Drafting, Ready, Posted) with drag and drop, a dense list view, and filters by pillar, source, and text. **Turn into Studio draft** links the idea to a new draft, puts its source link in the first-reply field, and keeps the idea's column in step with the draft.
+- **Idea Bank**: a board (Idea, Drafting, Ready, Posted) with drag and drop, a dense list view, and filters by pillar, source, and text. **Send to Studio** links the idea to a new draft, puts its source link in the first-reply field, and keeps the idea's column in step with the draft.
 - **Quick capture**: press **⌥⇧P** in any app to save a link or a thought. If another app already uses that shortcut, **⌥⇧P** and **⌘⇧P** still work inside Perch.
 
 ### 02 Studio
-- Voice Profile built from your own top posts.
-- **5 Hooks → Pick 1** workbench and **1 Idea = 5 Posts** splitter, manual or with your own AI key.
+- A guided path: **Seed → Pick 1 of 5 Hooks → Pick 1 of 3 Bodies**, manual or with your own AI key. The bodies are a first-hand story, a tactical list, and a sharp take. The one you pick goes into the composer under your hook, and the AI leaves [brackets] where only you know the detail.
+- **Closers**: end the post on a reply question, a bookmark takeaway, or a hard stop.
+- **Schedule in next clear slot** saves the draft into the next open slot that keeps your posts 4 hours apart.
+- Voice Profile with two parts. **Your voice** is your own top posts. **Style inspirations** are posts by others, and the AI borrows only their structure and pacing.
+- **1 Idea = 5 Posts** splitter, manual or with your own AI key.
 - Pillar selector synced from your plan, **Insert Hook from Plan**, a **First-reply link companion** field (links stay out of the main post), and **Flatten Thread**, which turns a thread into one standalone post.
 - **Open from Idea Bank** in the Idea & Hook Lab loads an idea's title, notes, and pillar, puts its source link in the first-reply field, and links the draft to the idea.
 - **Templates**: Contrast, Story, List, and Contrarian take. Each opens with a matching hook from your plan's hook bank when there is one.
@@ -82,6 +88,7 @@ cd src-tauri && cargo build --release --bin perch-cli
 ./target/release/perch-cli draft add --text "Draft from my agent" --pillar Build
 ./target/release/perch-cli idea add --title "Oslo vs Bangkok rent" --pillar Contrasts --source-url https://example.com/a
 ./target/release/perch-cli idea list --status idea
+./target/release/perch-cli draft add --idea-id idea-1a2b3c --first-reply https://example.com/a --text "Draft from that idea"
 ./target/release/perch-cli idea status idea-1a2b3c ready
 ./target/release/perch-cli slot add --day mon --time 09:00 --label Morning
 ./target/release/perch-cli slot list
@@ -94,7 +101,7 @@ cd src-tauri && cargo build --release --bin perch-cli
 ./target/release/perch-cli review list --all
 ```
 
-Add `--json` for machine-readable output. The default database is `~/Library/Application Support/com.perch.app/perch.db`; override it with `--db <path>` or `PERCH_DB_PATH`. **Settings → Agent Bridge & Live Sync** shows the live sync status and the database path.
+Add `--json` for machine-readable output, or `--help` to any command to see its options without changing anything. The default database is `~/Library/Application Support/com.perch.app/perch.db`; override it with `--db <path>` or `PERCH_DB_PATH`. **Settings → Agent Bridge & Live Sync** shows the live sync status and the database path.
 
 ### Command palette
 - Press **⌘K** to jump to any tab, capture an idea, open the Idea Bank, create a draft, open the Rhythm Calendar, draft queue, Engage Radar, or Measure Takeaways, run Live Grok Scout, import a plan, or export a plan or full backup.
@@ -190,6 +197,7 @@ src-tauri/           Rust core
   src/ideas.rs       Idea Bank storage
   src/rhythm.rs      Posting slots, reply radar, and streak pauses
   src/visuals.rs     Images attached to drafts
+  src/x_fetch.rs     Reads one X post from its link (public embed data)
   src/xpost.rs       Optional direct publishing to X (OAuth signing, off by default)
 ```
 

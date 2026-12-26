@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { milestoneBands, milestoneDays, originalSteps } from "./planLinks";
+import { milestoneBands, milestoneDays, nextOriginal, originalSteps } from "./planLinks";
 import { weekDays, weekStart } from "./rhythmView";
 import type { Draft, PlanMilestone, PostingSlot, PublishedPost } from "./types";
 
@@ -25,6 +25,18 @@ describe("originalSteps", () => {
   });
   it("marks a planned draft whose time has passed", () => {
     expect(originalSteps({ slots: [], drafts: [draft(1, at(9))], posts: [] }, 1, NOW)[0]).toMatchObject({ kind: "draft", past: true });
+  });
+});
+
+describe("nextOriginal", () => {
+  const steps = (...kinds: string[]) => kinds.map((kind) => ({ kind })) as Parameters<typeof nextOriginal>[0];
+  it("counts published and scheduled originals as covered", () => {
+    expect(nextOriginal(steps("slot", "slot", "write"), 3)).toEqual({ n: 1, total: 3, extra: false });
+    expect(nextOriginal(steps("post", "draft", "slot"), 3)).toEqual({ n: 3, total: 3, extra: false });
+  });
+  it("marks an extra post once the target is covered, and survives a target of 0", () => {
+    expect(nextOriginal(steps("post", "draft"), 2)).toEqual({ n: 2, total: 2, extra: true });
+    expect(nextOriginal([], 0)).toEqual({ n: 1, total: 1, extra: false });
   });
 });
 

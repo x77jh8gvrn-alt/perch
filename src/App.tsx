@@ -9,7 +9,8 @@ import { Visuals } from "./modules/Visuals";
 import { Rhythm, type RhythmFocus, type RhythmTab } from "./modules/Rhythm";
 import { Measure } from "./modules/Measure";
 import { Settings } from "./modules/Settings";
-import { downloadText, exportBackup, isTauri, listenNative } from "./lib/storage";
+import { downloadText, exportBackup, isTauri, listIdeas, listRows, listenNative } from "./lib/storage";
+import { ideaSeedText, openIdeaDraft, topIdea } from "./lib/ideas";
 import { activePlan, exportPlanBundle, planPillars } from "./lib/plans";
 import { useLocalSetting, useRows } from "./lib/hooks";
 import { runScout, startScoutAutoRefresh } from "./lib/scoutRunner";
@@ -21,7 +22,7 @@ import { startReminders } from "./lib/reminders";
 import { setStudioSeed, type StudioSeed } from "./lib/studioSeed";
 import { VISUAL_SEED_KEY, type VisualSeed } from "./lib/visualsModel";
 import type { SlotSeed } from "./modules/RhythmDialogs";
-import type { GrowthPlan } from "./lib/types";
+import type { Draft, GrowthPlan } from "./lib/types";
 import { useUpdaterState } from "./lib/useUpdater";
 import { openUpdateModal, runUpdateCheck, startUpdateWatcher, updateBadgeLabel } from "./lib/updater";
 import { UpdateModal } from "./components/UpdateModal";
@@ -121,6 +122,14 @@ export default function App() {
     setView("studio");
   };
 
+  /** Plan's Start Post: the top Idea Bank item goes to Studio as the seed. With an empty bank, Scout is the place to find one. */
+  const startPost = async () => {
+    const idea = topIdea(await listIdeas());
+    if (!idea) return openScout("radar");
+    const { id } = await openIdeaDraft(idea, await listRows<Draft>("drafts"));
+    openDraft(id, { context: ideaSeedText(idea), label: "Top pick from your Idea Bank" });
+  };
+
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
@@ -190,6 +199,7 @@ export default function App() {
         void runScout();
       },
     },
+    { id: "start-post", label: "Start next post", hint: "Idea Bank → 02 Studio", run: () => void startPost().catch((e: unknown) => window.alert(e instanceof Error ? e.message : String(e))) },
     { id: "rhythm-calendar", label: "Open Rhythm Calendar", hint: "04 Rhythm & Queue", run: () => openRhythm({ tab: "calendar" }) },
     { id: "rhythm-day", label: "Open today's timeline", hint: "04 Rhythm & Queue", run: () => openRhythm({ tab: "day" }) },
     { id: "rhythm-queue", label: "Open draft queue", hint: "04 Rhythm & Queue", run: () => openRhythm({ tab: "queue" }) },
@@ -315,9 +325,9 @@ export default function App() {
           </header>
         )}
         <div className={ownHeader ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "flex-1 overflow-y-auto p-6"}>
-          {view === "plan" && <Plan onOpenStudio={() => setView("studio")} onOpenDraft={(id) => openDraft(id)} onOpenRhythm={openRhythm} />}
+          {view === "plan" && <Plan onStartPost={startPost} onOpenStudio={() => setView("studio")} onOpenDraft={(id) => openDraft(id)} onOpenRhythm={openRhythm} />}
           {view === "scout" && <Scout tab={scoutTab} onTab={setScoutTab} onQuickCapture={openCapture} onOpenDraft={openDraft} />}
-          {view === "studio" && <Studio onOpenVisuals={() => setView("visuals")} />}
+          {view === "studio" && <Studio onOpenVisuals={() => setView("visuals")} onOpenRhythm={openRhythm} />}
           {view === "visuals" && <Visuals onOpenDraft={(id) => openDraft(id)} />}
           {view === "rhythm" && (
             <Rhythm focus={rhythmFocus} onFocusUsed={() => setRhythmFocus(null)} tab={rhythmTab} onTab={setRhythmTab} onEditDraft={(id) => openDraft(id)} onWriteFor={writeForSlot} slotSeed={slotSeed} onSlotSeedUsed={() => setSlotSeed(null)} />

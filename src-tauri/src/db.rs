@@ -28,13 +28,15 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("scout_items", "why", "TEXT NOT NULL DEFAULT ''"),
     ("scout_items", "quote_angle", "TEXT NOT NULL DEFAULT ''"),
     ("scout_items", "original_angle", "TEXT NOT NULL DEFAULT ''"),
+    // v1.1: 'own_voice' or 'style_inspiration'. Samples from before v1.1 are all the user's own posts.
+    ("voice_samples", "kind", "TEXT NOT NULL DEFAULT 'own_voice'"),
 ];
 
 /// Tables and the columns the frontend may read or write. Acts as a whitelist so
 /// table and column names interpolated into SQL can never come from user input.
 const SCHEMA: &[(&str, &[&str])] = &[
     ("profiles", &["handle", "display_name", "timezone", "created_at"]),
-    ("voice_samples", &["profile_id", "body", "views", "likes", "posted_at", "is_top_post"]),
+    ("voice_samples", &["profile_id", "body", "views", "likes", "posted_at", "is_top_post", "kind"]),
     (
         "scout_items",
         &["profile_id", "source", "url", "author", "body", "posted_at", "views", "views_per_hour", "lane", "saved_at", "why", "quote_angle", "original_angle"],
@@ -520,7 +522,8 @@ mod tests {
             "INSERT INTO profiles (id, handle, display_name, timezone, created_at) VALUES (1, 'me', '', 'UTC', 'x');
              INSERT INTO drafts (id, body, angle, status, visual_path, created_at, updated_at) VALUES (5, 'draft body', 'pillar:Build', 'ready', '/a.png', 'x', 'x');
              INSERT INTO published_posts (id, draft_id, body, published_at, views) VALUES (9, 5, 'post body', '2026-12-01T10:00:00Z', 1200);
-             INSERT INTO scout_items (id, source, body, saved_at) VALUES (3, 'query', 'q', 'x');",
+             INSERT INTO scout_items (id, source, body, saved_at) VALUES (3, 'query', 'q', 'x');
+             INSERT INTO voice_samples (id, body, views, is_top_post) VALUES (4, 'my post', 900, 1);",
         )
         .unwrap();
         assert!(!has_column(&conn, "drafts", "channel").unwrap());
@@ -536,6 +539,12 @@ mod tests {
         assert_eq!(p["views"], 1200);
         assert_eq!(p["channel"], "x");
         assert_eq!(get(&conn, "scout_items", 3).unwrap().unwrap()["why"], "");
+        let v = get(&conn, "voice_samples", 4).unwrap().unwrap();
+        assert_eq!((v["body"].as_str(), v["views"].as_i64(), v["is_top_post"].as_i64()), (Some("my post"), Some(900), Some(1)));
+        assert_eq!(v["kind"], "own_voice", "older samples are the user's own");
+        let s = upsert(&conn, "voice_samples", &obj(json!({"body": "theirs", "kind": "style_inspiration"}))).unwrap();
+        init(&conn).unwrap();
+        assert_eq!(get(&conn, "voice_samples", s["id"].as_i64().unwrap()).unwrap().unwrap()["kind"], "style_inspiration");
         assert!(crate::ideas::list(&conn).unwrap().is_empty());
     }
 }

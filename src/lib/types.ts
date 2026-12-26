@@ -25,7 +25,12 @@ export interface VoiceSample {
   likes: number | null;
   posted_at: string | null;
   is_top_post: number;
+  /** Missing on rows saved by the browser preview before v1.1, which are all your own posts. */
+  kind?: VoiceKind;
 }
+
+/** own_voice: your posts. style_inspiration: posts by others whose structure and pacing you want to borrow. */
+export type VoiceKind = "own_voice" | "style_inspiration";
 
 export type ScoutSource = "query" | "feed" | "watchlist" | "train";
 

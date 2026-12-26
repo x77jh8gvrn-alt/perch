@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowRight,
+  CalendarCheck,
   Check,
+  CornerDownRight,
   ChevronDown,
   ChevronUp,
   Copy,
-  CornerDownLeft,
   ExternalLink,
   Eye,
   ImagePlus,
@@ -28,27 +30,38 @@ import {
 } from "lucide-react";
 import { Card, Empty, Notice, errorMessage } from "../components/ui";
 import { VisualThumb } from "../components/VisualThumb";
-import { useIdeas, useLocalSetting, useNow, useRows, useXPublish } from "../lib/hooks";
-import { aiGenerate, listRows } from "../lib/storage";
+import { useIdeas, useLocalSetting, useNow, usePostingSlots, useRows, useXPublish } from "../lib/hooks";
+import { aiGenerate, listIdeas, listPostingSlots, listRows } from "../lib/storage";
 import { detachVisual, isVisualFile, setVisualTarget } from "../lib/draftVisual";
 import { copyAndOpenComposer, publishDraft } from "../lib/publish";
 import { EMPTY_HISTORY, REWRITES, applyRewrite, recordChange, redoChange, rewritePrompt, undoChange, type RewriteId, type TextHistory } from "../lib/rewrite";
+import { CLOSERS, applyCloser, closerPrompt, parseCloser, type CloserId } from "../lib/closers";
+import { aiNotSetUp } from "../lib/labFlow";
+import { VOICE_KINDS, samplesOf, voiceContext } from "../lib/voice";
+import { nextClearSlot } from "../lib/rhythmView";
 import { placeholders, scaffolds, type Scaffold } from "../lib/templates";
 import { PublishDialog } from "./PublishDialog";
+import { BodyCards, HookRow, LabRail } from "./StudioLab";
+import type { RhythmFocus } from "./Rhythm";
 import { scoreDraft } from "../lib/scorer";
 import { collidesWithSpacing } from "../lib/spacing";
 import {
   ANGLE_LABEL,
-  draftPrompt,
+  BODY_ANGLES,
+  bodiesPrompt,
   expandPrompt,
   hooksPrompt,
+  joinHook,
+  manualBodies,
   manualExpand,
   manualHooks,
   newIdeaId,
+  parseBodies,
   parseExpansion,
   parseHooks,
   voiceSystemPrompt,
   type AngleDraft,
+  type BodyDraft,
 } from "../lib/writer";
 import { activePlan, planHooks, planPillars, type PlanHook } from "../lib/plans";
 import { flattenThread, numberedThread } from "../lib/thread";
@@ -56,7 +69,7 @@ import { takeStudioSeed, type StudioSeed } from "../lib/studioSeed";
 import { splitFor } from "../lib/repurpose";
 import { POST_FORMATS, draftFormat, findParent, formatLabel } from "../lib/postMeta";
 import { activeChannel } from "../lib/channels/xAdapter";
-import { linkedDraft, openIdeas, sourceLabel, syncIdeaForDraft, turnIdeaIntoDraft } from "../lib/ideas";
+import { ideaSeedText, openIdeaDraft, openIdeas, sourceLabel, syncIdeaForDraft } from "../lib/ideas";
 import {
   charCount,
   checkViews,
@@ -76,12 +89,20 @@ import {
   toLocalInput,
   type DraftFilter,
 } from "../lib/studioView";
-import type { Draft, DraftStatus, GrowthPlan, Idea, PostFormat, Profile, Provider, PublishedPost, VoiceSample } from "../lib/types";
+import type { Draft, DraftStatus, GrowthPlan, Idea, PostFormat, Profile, Provider, PublishedPost, VoiceKind, VoiceSample } from "../lib/types";
 
 const charLimit = activeChannel.limits.standard;
 const EMPTY_HOOKS = ["", "", "", "", ""];
+const NO_AI = "No AI is set up yet, so these are manual starters. Add your key in Settings to have them written in your voice.";
 
-export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
+interface Message {
+  tone: "ok" | "warn" | "bad";
+  text: string;
+  /** Shows a button that opens 04 Rhythm & Queue. */
+  rhythm?: boolean;
+}
+
+export function Studio({ onOpenVisuals, onOpenRhythm }: { onOpenVisuals: () => void; onOpenRhythm: (focus: RhythmFocus) => void }) {
   const drafts = useRows<Draft>("drafts");
   const posts = useRows<PublishedPost>("published_posts");
   const samples = useRows<VoiceSample>("voice_samples");
@@ -131,11 +152,21 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
   const [split, setSplit] = useState<AngleDraft[]>(() => splitFor(seed));
   const [ideaId, setIdeaId] = useState<string | null>(() => (seed?.split ? newIdeaId() : null));
   const [busy, setBusy] = useState<string | null>(null);
-  const [message, setMessage] = useState<{ tone: "ok" | "warn" | "bad"; text: string } | null>(null);
+  const [message, setMessage] = useState<Message | null>(null);
+  /** Shown at the top of the lab, next to the buttons it is about. */
+  const [labNote, setLabNote] = useState<Message | null>(null);
+  const [bodies, setBodies] = useState<BodyDraft[]>([]);
+  /** The hook the bodies were written for, as it was then. */
+  const [bodyHook, setBodyHook] = useState<{ text: string; index: number } | null>(null);
+  const [usedBody, setUsedBody] = useState<BodyDraft | null>(null);
+  const [closing, setClosing] = useState<CloserId | null>(null);
+  const lastCloser = useRef<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const slots = usePostingSlots();
   const [plannedAt, setPlannedAt] = useState(seed?.planned_at ? toLocalInput(seed.planned_at) : "");
 
   const profile = profiles.rows[0];
-  const voice = useMemo(() => voiceSystemPrompt({ handle: profile?.handle, samples: samples.rows.filter((s) => s.is_top_post).map((s) => s.body).concat(samples.rows.filter((s) => !s.is_top_post).map((s) => s.body)) }), [profile, samples.rows]);
+  const voice = useMemo(() => voiceSystemPrompt(voiceContext(samples.rows, profile?.handle)), [profile, samples.rows]);
 
   // Spacing looks at published posts and at other drafts' planned slots.
   const spacingTimes = useMemo(() => {
@@ -154,7 +185,7 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
   const cTone = counterTone(chars);
   const spacingClear = !collidesWithSpacing(plannedAt ? new Date(plannedAt) : new Date(now), spacingTimes);
   const matchedHook = selectedHookIndex(hooks, body);
-  const selectedHook = matchedHook >= 0 ? matchedHook : pickedHook !== null && hooks[pickedHook]?.trim() ? pickedHook : -1;
+  const selectedHook = pickedHook !== null && hooks[pickedHook]?.trim() ? pickedHook : matchedHook;
   const handle = normalizeHandle(plan?.handle || profile?.handle);
   const counts = draftCounts(drafts.rows);
   const visibleDrafts = useMemo(() => filterDrafts(drafts.rows, filter), [drafts.rows, filter]);
@@ -166,7 +197,7 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
     if (drafts.loading) return;
     sessionStorage.removeItem("perch:studio-draft-id");
     const d = drafts.rows.find((x) => x.id === Number(raw));
-    if (d) loadDraft(d);
+    if (d) loadDraft(d, seed ? idea : undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drafts.rows, drafts.loading]);
 
@@ -175,9 +206,30 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
     if (seed?.split) splitRef.current?.scrollIntoView({ block: "start" });
   }, [seed]);
 
-  function loadDraft(d: Draft) {
+  /** Back to step 1, with nothing left over from the last draft. */
+  function resetLab() {
     docKey.current++;
     setHistory(EMPTY_HISTORY);
+    setBodies([]);
+    setBodyHook(null);
+    setUsedBody(null);
+    setLabNote(null);
+    setLabOpen(true);
+    lastCloser.current = null;
+  }
+
+  function loadDraft(d: Draft, ideaText?: string) {
+    resetLab();
+    setIdea(ideaText ?? "");
+    if (ideaText === undefined) {
+      const key = docKey.current;
+      void listIdeas()
+        .then((all) => {
+          const own = all.find((i) => i.linked_draft_id === String(d.id)) ?? all.find((i) => i.id === d.idea_id);
+          if (own && docKey.current === key) setIdea((t) => t || ideaSeedText(own));
+        })
+        .catch(() => undefined);
+    }
     setPicker(null);
     setEditingId(d.id);
     setStatus(d.status);
@@ -207,7 +259,7 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
 
   const rewrite = async (id: RewriteId) => {
     if (!body.trim()) return setMessage({ tone: "warn", text: "Write something first." });
-    if (id === "voice" && samples.rows.length === 0) {
+    if (id === "voice" && samplesOf(samples.rows, "own_voice").length === 0) {
       setToolsOpen(true);
       return setMessage({ tone: "warn", text: "Add a few of your own posts to the Voice Profile below first." });
     }
@@ -227,6 +279,37 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
     } finally {
       setBusy(null);
       setRewriting(null);
+    }
+  };
+
+  /** Adds or replaces the last line. Without an AI key a standard closer is used. */
+  const close = async (id: CloserId) => {
+    if (!body.trim()) return setMessage({ tone: "warn", text: "Write something first." });
+    const closer = CLOSERS.find((c) => c.id === id) ?? CLOSERS[0];
+    const key = docKey.current;
+    const before = body;
+    setBusy("rewrite");
+    setClosing(id);
+    setMessage(null);
+    try {
+      let line = "";
+      try {
+        line = parseCloser(await runAi(closerPrompt(id, before)));
+      } catch (e) {
+        if (!aiNotSetUp(errorMessage(e))) throw e;
+      }
+      if (docKey.current !== key) return;
+      if (!line) line = closer.manual;
+      const next = applyCloser(before, line, lastCloser.current);
+      if (next === before) return;
+      lastCloser.current = line;
+      setHistory((h) => recordChange(h, before, closer.label));
+      setBody(next);
+    } catch (e) {
+      if (docKey.current === key) setMessage({ tone: "bad", text: errorMessage(e) });
+    } finally {
+      setBusy(null);
+      setClosing(null);
     }
   };
 
@@ -251,17 +334,15 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
     try {
       const open = editingId ? drafts.rows.find((d) => d.id === editingId) : null;
       if (body.trim() && status !== "published" && body !== open?.body) await saveDraft(status);
-      const linked = linkedDraft(i, drafts.rows);
-      const id = linked && linked.status !== "published" ? linked.id : await turnIdeaIntoDraft(i);
+      const { id, created } = await openIdeaDraft(i, drafts.rows);
       const d = (await listRows<Draft>("drafts")).find((x) => x.id === id);
       if (!d) throw new Error("The draft for this idea could not be opened.");
       await drafts.reload();
-      loadDraft(d);
-      setIdea([i.title, i.notes].map((t) => t.trim()).filter(Boolean).join("\n\n"));
+      loadDraft(d, ideaSeedText(i));
       setIdeasOpen(false);
-      setMessage({ tone: "ok", text: linked ? "Opened the draft linked to this idea." : "Draft created and linked to this idea." });
+      setLabNote({ tone: "ok", text: (created ? "Draft created and linked to this idea." : "Opened the draft linked to this idea.") + " Next: brainstorm 5 hooks." });
     } catch (e) {
-      setMessage({ tone: "bad", text: errorMessage(e) });
+      setLabNote({ tone: "bad", text: errorMessage(e) });
     }
   };
 
@@ -284,16 +365,34 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
 
   const makeHooks = async (useAi: boolean) => {
     const src = idea.trim() || body.trim();
-    if (!src) return setMessage({ tone: "warn", text: "Write an idea first." });
-    setBusy("hooks");
-    setMessage(null);
     setLabOpen(true);
+    if (!src) return setLabNote({ tone: "warn", text: "Write an idea first, or open one from your Idea Bank." });
+    const key = docKey.current;
+    setBusy("hooks");
+    setLabNote(null);
     try {
-      const list = useAi ? parseHooks(await runAi(hooksPrompt(src))) : manualHooks(src);
+      let list: string[] = [];
+      let note: Message | null = null;
+      if (useAi) {
+        try {
+          list = parseHooks(await runAi(hooksPrompt(src)));
+          if (list.length === 0) note = { tone: "warn", text: "The AI returned no hooks. Try again." };
+        } catch (e) {
+          if (!aiNotSetUp(errorMessage(e))) throw e;
+          list = manualHooks(src);
+          note = { tone: "warn", text: NO_AI };
+        }
+      } else list = manualHooks(src);
+      if (docKey.current !== key) return;
+      setLabNote(note);
+      if (list.length === 0) return;
       setHooks([0, 1, 2, 3, 4].map((i) => list[i] ?? ""));
       setPickedHook(null);
+      setBodies([]);
+      setBodyHook(null);
+      setUsedBody(null);
     } catch (e) {
-      setMessage({ tone: "bad", text: errorMessage(e) });
+      if (docKey.current === key) setLabNote({ tone: "bad", text: errorMessage(e) });
     } finally {
       setBusy(null);
     }
@@ -314,17 +413,58 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
     }
   };
 
-  const draftFromHook = async (hook: string, index: number) => {
-    setBusy("draft");
-    setMessage(null);
+  /** Step 3: three bodies for one hook. The post in the composer is not touched until one is used. */
+  const makeBodies = async (hook: string, index: number) => {
+    const text = hook.trim();
+    if (!text || busy !== null) return;
+    const src = idea.trim() || body.trim() || text;
+    const key = docKey.current;
+    setBusy("bodies");
+    setLabNote(null);
     setPickedHook(index);
+    setBodyHook({ text, index });
+    setUsedBody(null);
     try {
-      setBody((await runAi(draftPrompt(idea.trim() || body.trim(), hook))).trim());
+      let list: BodyDraft[];
+      let note: Message | null = null;
+      try {
+        list = parseBodies(await runAi(bodiesPrompt(src, text, { backstory: plan?.backstory })), text);
+        if (list.length < BODY_ANGLES.length) note = { tone: "warn", text: list.length === 0 ? "The AI returned no bodies. Try Regenerate." : "The AI returned only " + list.length + " of 3 bodies. Regenerate to get all 3." };
+      } catch (e) {
+        if (!aiNotSetUp(errorMessage(e))) throw e;
+        list = manualBodies(src, text);
+        note = { tone: "warn", text: NO_AI };
+      }
+      if (docKey.current !== key) return;
+      setBodies(list);
+      setLabNote(note);
     } catch (e) {
-      setMessage({ tone: "bad", text: errorMessage(e) });
+      if (docKey.current !== key) return;
+      setBodies([]);
+      setLabNote({ tone: "bad", text: errorMessage(e) });
     } finally {
       setBusy(null);
     }
+  };
+
+  /** Picking a hook again keeps the bodies it already has. */
+  const chooseHook = (hook: string, index: number) => {
+    setPickedHook(index);
+    if (bodies.length === 0 || bodyHook?.text !== hook.trim()) void makeBodies(hook, index);
+  };
+
+  const useBodyDraft = (b: BodyDraft) => {
+    if (!bodyHook) return;
+    if (body.trim()) setHistory((h) => recordChange(h, body, "picked body"));
+    setBody(joinHook(bodyHook.text, b.body));
+    setUsedBody(b);
+    lastCloser.current = null;
+    setLabNote(null);
+    setMessage(null);
+    setMode("editor");
+    setPicker(null);
+    setLabOpen(false);
+    scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const pickHook = (hook: string, index?: number) => {
@@ -356,7 +496,7 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
     setMessage({ tone: "ok", text: `Flattened ${res.parts} thread parts into one standalone post.` });
   };
 
-  const saveDraft = async (wanted: DraftStatus): Promise<Draft | null> => {
+  const saveDraft = async (wanted: DraftStatus, plannedIso?: string): Promise<Draft | null> => {
     if (!body.trim()) {
       setMessage({ tone: "warn", text: "The draft is empty." });
       return null;
@@ -364,6 +504,7 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
     // A published draft stays published, so editing it can never queue the same post again.
     const next = status === "published" ? "published" : wanted;
     const nowIso = new Date().toISOString();
+    const scored = plannedIso ? scoreDraft(body, { publishedAt: spacingTimes, plannedAt: new Date(plannedIso), now }) : result;
     const saved = await drafts.save({
       ...(editingId ? { id: editingId } : { created_at: nowIso }),
       body,
@@ -375,9 +516,9 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
       parent_post_id: parentId,
       source_url: angle === "quote" ? sourceUrl : firstReply.trim() || null,
       hook_options: JSON.stringify(hooks.filter((h) => h.trim())),
-      preflight_score: result.score,
-      preflight_flags: JSON.stringify(result.flags),
-      planned_at: plannedAt ? new Date(plannedAt).toISOString() : null,
+      preflight_score: scored.score,
+      preflight_flags: JSON.stringify(scored.flags),
+      planned_at: plannedIso ?? (plannedAt ? new Date(plannedAt).toISOString() : null),
       updated_at: nowIso,
     });
     setEditingId(saved.id);
@@ -385,6 +526,39 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
     await syncIdeaForDraft(saved.id, next);
     setMessage({ tone: "ok", text: next === "ready" ? "Saved as ready in the queue." : next === "published" ? "Saved. This draft is already published." : "Draft saved." });
     return saved;
+  };
+
+  /** The way out of Studio: ready, and in the next Rhythm slot that keeps 4 hours to every other post. */
+  const scheduleNext = async () => {
+    const open = placeholders(body);
+    if (open.length > 0) return setMessage({ tone: "warn", text: "Fill in " + open[0] + " before you schedule this post." });
+    setBusy("schedule");
+    setMessage(null);
+    try {
+      // Read again, so a slot that was just taken somewhere else is not used twice.
+      const [d, p, s] = await Promise.all([listRows<Draft>("drafts"), listRows<PublishedPost>("published_posts"), listPostingSlots()]);
+      const next = nextClearSlot({ drafts: d, posts: p, slots: s }, Date.now(), { ignoreDraftId: editingId });
+      if (!next) {
+        return setMessage({
+          tone: "warn",
+          text: s.some((x) => x.enabled) ? "Every slot in the next 4 weeks is within 4 hours of another post." : "You have no posting slots yet. Add them in Rhythm first.",
+          rhythm: true,
+        });
+      }
+      const iso = new Date(next.at).toISOString();
+      if (!(await saveDraft("ready", iso))) return;
+      setPlannedAt(toLocalInput(iso));
+      setMessage({ tone: "ok", text: "Ready and scheduled for " + formatSlot(iso) + "." });
+    } catch (e) {
+      setMessage({ tone: "bad", text: errorMessage(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const openInRhythm = () => {
+    if (!body.trim()) return onOpenRhythm({ tab: "calendar" });
+    return withSaved((d) => onOpenRhythm({ tab: "calendar", draftId: d.id }));
   };
 
   const saveSplit = async () => {
@@ -399,8 +573,9 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
   };
 
   const newDraft = () => {
-    docKey.current++;
-    setHistory(EMPTY_HISTORY);
+    resetLab();
+    setIdea("");
+    setHooks(EMPTY_HOOKS);
     setEditingId(null);
     setStatus("draft");
     setBody("");
@@ -454,6 +629,12 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
       setVisualTarget(d.id);
       onOpenVisuals();
     });
+  const scheduled = editingId !== null && status === "ready" && plannedAt !== "" && new Date(plannedAt).getTime() > now;
+  const nextSlot = nextClearSlot({ drafts: drafts.rows, posts: posts.rows, slots: slots.rows }, now, { ignoreDraftId: editingId });
+  const writingBodies = busy === "bodies";
+  const hasHooks = hooks.some((h) => h.trim());
+  const seedNote = !labNote && !hasHooks && seed?.label && idea.trim() && idea === (seed.idea ?? seed.context) ? seed.label + ": your seed is ready. Next, brainstorm 5 hooks." : null;
+  const summary = usedBody && bodyHook ? "Hook #" + (bodyHook.index + 1) + " · " + (BODY_ANGLES.find((a) => a.id === usedBody.angle)?.short ?? "") + " body" : null;
   const autoFormat = draftFormat({ body, angle, visual_path: visualPath, format: "" });
 
   return (
@@ -514,10 +695,10 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
         </div>
       </header>
 
-      <div className="studio-scroll">
+      <div className="studio-scroll" ref={scrollRef}>
         <div className="studio-grid">
           <div className="studio-main">
-            {seed?.context && (
+            {seed?.context && seed.idea !== undefined && seed.idea !== seed.context && (
               <Notice>
                 <strong>{seed.label ?? "From your plan"}</strong>: {seed.context}
               </Notice>
@@ -529,15 +710,20 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
                   <span className="studio-icon-badge studio-icon-violet"><Lightbulb size={14} /></span>
                   <h2>Idea &amp; Hook Lab</h2>
                 </div>
+                {!labOpen && summary ? (
+                  <button className="lab-summary" onClick={() => setLabOpen(true)} aria-expanded={false} title="Open the lab to pick another hook or body">
+                    <Check size={12} /> <span className="truncate">{summary}</span> <span className="lab-summary-go">Expand <ChevronDown size={13} /></span>
+                  </button>
+                ) : (
                 <div className="studio-card-actions">
                   <button
-                    className={"studio-ghost-btn " + (ideasOpen ? "studio-ghost-on" : "")}
+                    className={"studio-ghost-btn lab-btn-bank " + (ideasOpen ? "studio-ghost-on" : "")}
                     aria-expanded={ideasOpen}
                     onClick={() => { setIdeasOpen((o) => !o || !labOpen); setLabOpen(true); }}
                   >
-                    <Lightbulb size={13} /> Open from Idea Bank <span className="sc-chip-count">{bank.length}</span>
+                    <Lightbulb size={13} /> Open from Idea Bank {bank.length > 0 && <span className="lab-count">{bank.length}</span>}
                   </button>
-                  <button className="studio-ghost-btn" disabled={busy !== null} onClick={() => void makeHooks(false)}>
+                  <button className="studio-ghost-btn lab-btn-manual" disabled={busy !== null} onClick={() => void makeHooks(false)}>
                     <Wand2 size={13} /> Suggest manually
                   </button>
                   <button className="btn studio-ai-btn" disabled={busy !== null} onClick={() => void makeHooks(true)}>
@@ -547,9 +733,16 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
                     {labOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                   </button>
                 </div>
+                )}
               </header>
               {labOpen && (
                 <div className="studio-lab-body">
+                  <LabRail state={{ hooks: hasHooks, bodies: writingBodies || bodies.length > 0, used: usedBody !== null }} />
+                  {labNote ? (
+                    <div className="lab-note" role="status"><Notice tone={labNote.tone}>{labNote.text}</Notice></div>
+                  ) : seedNote ? (
+                    <div className="lab-note" role="status"><Notice tone="ok">{seedNote}</Notice></div>
+                  ) : null}
                   {ideasOpen && (
                     <div className="studio-hook-picker studio-idea-picker" aria-label="Open ideas">
                       {bank.length === 0 && <Empty>No open ideas. Press ⌥⇧P anywhere to save one.</Empty>}
@@ -566,45 +759,47 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
                     </div>
                   )}
                   <div className="studio-idea-row">
-                    <span className="studio-micro studio-idea-label">Idea</span>
+                    <span className="studio-micro studio-idea-label">Seed</span>
                     <textarea className="studio-idea-input" rows={2} placeholder="One idea, in a sentence or two…" value={idea} onChange={(e) => setIdea(e.target.value)} />
                   </div>
                   <div className="studio-hooks-head">
                     <div>
                       <span className="studio-hooks-title">5 Hooks → Pick 1</span>
-                      <span className="studio-hooks-sub">· generated from idea seed</span>
+                      <span className="studio-hooks-sub">· click one to get 3 bodies for it</span>
                     </div>
-                    {matchedHook >= 0 ? (
+                    {matchedHook >= 0 && matchedHook === selectedHook ? (
                       <span className="studio-hooks-selected-note"><Check size={12} /> Hook #{matchedHook + 1} selected · used as first line</span>
                     ) : selectedHook >= 0 ? (
                       <span className="studio-hooks-selected-note"><Check size={12} /> Hook #{selectedHook + 1} selected</span>
                     ) : null}
                   </div>
                   <ol className="studio-hooks">
-                    {hooks.map((h, i) => {
-                      const selected = i === selectedHook;
-                      return (
-                        <li key={i} className={"studio-hook " + (selected ? "studio-hook-selected" : "")} onClick={() => h.trim() && setPickedHook(i)}>
-                          <span className="studio-hook-num">{i + 1}</span>
-                          <input
-                            className="studio-hook-input"
-                            value={h}
-                            placeholder={"Hook " + (i + 1)}
-                            aria-label={"Hook " + (i + 1)}
-                            onFocus={() => h.trim() && setPickedHook(i)}
-                            onChange={(e) => setHooks(hooks.map((x, j) => (j === i ? e.target.value : x)))}
-                          />
-                          {selected && <span className="studio-selected-pill"><Check size={11} /> Selected</span>}
-                          <button className="studio-mini-btn" disabled={!h.trim()} onClick={(e) => { e.stopPropagation(); pickHook(h, i); }} title="Use as first line">
-                            <CornerDownLeft size={12} /> Use as first line
-                          </button>
-                          <button className="studio-mini-btn studio-mini-ai" disabled={!h.trim() || busy !== null} onClick={(e) => { e.stopPropagation(); void draftFromHook(h, i); }} title="Uses your BYOK AI provider">
-                            <Sparkles size={12} /> {busy === "draft" && pickedHook === i ? "Drafting…" : "Draft with AI"}
-                          </button>
-                        </li>
-                      );
-                    })}
+                    {hooks.map((h, i) => (
+                      <HookRow
+                        key={i}
+                        n={i + 1}
+                        hook={h}
+                        selected={i === selectedHook}
+                        busy={busy !== null}
+                        writing={writingBodies && bodyHook?.index === i}
+                        onChange={(t) => setHooks(hooks.map((x, j) => (j === i ? t : x)))}
+                        onPick={() => chooseHook(h, i)}
+                        onFirstLine={() => pickHook(h, i)}
+                      />
+                    ))}
                   </ol>
+                  {bodyHook && (writingBodies || bodies.length > 0) && (
+                    <BodyCards
+                      bodies={bodies}
+                      hook={bodyHook.text}
+                      hookNumber={bodyHook.index + 1}
+                      busy={busy !== null}
+                      writing={writingBodies}
+                      used={usedBody}
+                      onUse={useBodyDraft}
+                      onRegenerate={() => void makeBodies(bodyHook.text, bodyHook.index)}
+                    />
+                  )}
                 </div>
               )}
             </section>
@@ -653,6 +848,15 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
                     <button className="studio-mini-btn" disabled={history.redo.length === 0 || busy !== null} onClick={() => stepHistory(redoChange)} aria-label="Redo" title="Redo"><Redo2 size={12} /></button>
                   </span>
                 )}
+              </div>
+
+              <div className="studio-rewrite studio-closers" role="toolbar" aria-label="Add a closing line">
+                <span className="studio-rewrite-label"><CornerDownRight size={12} /> Closer</span>
+                {CLOSERS.map((c) => (
+                  <button key={c.id} className={"studio-mini-btn studio-mini-ai " + (closing === c.id ? "studio-rewriting" : "")} disabled={busy !== null || !body.trim() || status === "published"} onClick={() => void close(c.id)} title={c.hint}>
+                    {closing === c.id ? c.busy : c.label}
+                  </button>
+                ))}
               </div>
 
               {parent && (
@@ -741,7 +945,14 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
                 </div>
               )}
 
-              {message && <div className="studio-message"><Notice tone={message.tone}>{message.text}</Notice></div>}
+              {message && (
+                <div className="studio-message">
+                  <Notice tone={message.tone}>
+                    {message.text}
+                    {message.rhythm && <button className="studio-mini-btn studio-message-go" onClick={() => void openInRhythm()}>Open 04 Rhythm &amp; Queue <ArrowRight size={12} /></button>}
+                  </Notice>
+                </div>
+              )}
 
               <div className="studio-composer-foot">
                 <div className="studio-foot-col">
@@ -798,6 +1009,15 @@ export function Studio({ onOpenVisuals }: { onOpenVisuals: () => void }) {
                     <button className="studio-mini-btn px-btn" disabled={!body.trim() || busy !== null} onClick={() => void withSaved((d) => setPublishing(d))}><Send size={12} /> Publish directly to X</button>
                   )}
                   <button className="studio-mini-btn studio-ship-main" disabled={!body.trim()} onClick={() => void copyAndOpenComposer({ body }).catch((e: unknown) => setMessage({ tone: "bad", text: errorMessage(e) }))}><ExternalLink size={12} /> Copy &amp; Open X Composer</button>
+                  {scheduled ? (
+                    <button className="btn btn-primary studio-schedule studio-schedule-on" disabled={busy !== null} onClick={() => void openInRhythm()} title={"Scheduled for " + formatSlot(plannedAt)}>
+                      <CalendarCheck size={13} /> {shortSlot(new Date(plannedAt).toISOString(), now)} · Open in Rhythm <ArrowRight size={13} />
+                    </button>
+                  ) : (
+                    <button className="btn btn-primary studio-schedule" disabled={!body.trim() || busy !== null} onClick={() => void scheduleNext()} title={nextSlot ? "Marks it ready for " + formatSlot(new Date(nextSlot.at).toISOString()) : "Uses your posting slots from 04 Rhythm & Queue"}>
+                      {busy === "schedule" ? "Scheduling…" : "Schedule in next clear slot"} <ArrowRight size={13} />
+                    </button>
+                  )}
                 </div>
               )}
             </section>
@@ -986,16 +1206,19 @@ function VoiceProfile({
 }) {
   const [text, setText] = useState("");
   const [handle, setHandle] = useState<string | null>(null);
+  const [kind, setKind] = useState<VoiceKind>("own_voice");
+  const info = VOICE_KINDS.find((k) => k.id === kind) ?? VOICE_KINDS[0];
+  const own = kind === "own_voice";
+  const rows = samplesOf(samples.rows, kind);
 
   const add = async () => {
     if (!text.trim()) return;
-    await samples.save({ body: text.trim(), is_top_post: 1, profile_id: 1 });
+    await samples.save({ body: text.trim(), is_top_post: own ? 1 : 0, profile_id: 1, kind });
     setText("");
   };
 
   return (
     <Card title="Voice Profile">
-      <p className="muted mb-3 text-[13px]">Paste your own top posts. They are stored locally and sent only to the AI provider you choose, as voice examples.</p>
       <div className="mb-3 flex flex-wrap items-end gap-2">
         <label className="w-56">
           <span className="label">Your X handle</span>
@@ -1003,21 +1226,29 @@ function VoiceProfile({
         </label>
         <button className="btn" disabled={handle === null} onClick={() => { if (profile && handle !== null) void saveProfile({ id: profile.id, handle }); setHandle(null); }}>Save handle</button>
       </div>
-      <textarea className="input" rows={3} placeholder="Paste a top post…" value={text} onChange={(e) => setText(e.target.value)} />
+      <div className="seg voice-tabs" role="tablist" aria-label="Voice samples">
+        {VOICE_KINDS.map((k) => (
+          <button key={k.id} role="tab" aria-selected={kind === k.id} className={"seg-btn " + (kind === k.id ? "seg-btn-active" : "")} onClick={() => setKind(k.id)}>
+            {k.label} <span className="sc-chip-count">{samplesOf(samples.rows, k.id).length}</span>
+          </button>
+        ))}
+      </div>
+      <p className="muted mb-3 text-[13px]">{info.hint} Samples are stored on this Mac and sent only to the AI provider you choose.</p>
+      <textarea className="input" rows={3} placeholder={info.placeholder} aria-label={info.add} value={text} onChange={(e) => setText(e.target.value)} />
       <div className="mt-2">
-        <button className="btn btn-primary" onClick={() => void add()}>
-          <Plus size={14} /> Add voice sample
+        <button className="btn btn-primary" disabled={!text.trim()} onClick={() => void add()}>
+          <Plus size={14} /> {info.add}
         </button>
       </div>
-      {samples.rows.length === 0 ? (
-        <Empty>No voice samples yet.</Empty>
+      {rows.length === 0 ? (
+        <Empty>{info.empty}</Empty>
       ) : (
         <ul className="mt-3 space-y-2">
-          {samples.rows.map((s) => (
+          {rows.map((s) => (
             <li key={s.id} className="flex items-start justify-between gap-2 rounded-lg border p-2 text-[13px]" style={{ borderColor: "var(--border)" }}>
               <span className="whitespace-pre-wrap">{s.body}</span>
               <span className="flex gap-1">
-                <button className="btn" title={s.is_top_post ? "Top post" : "Mark as top post"} onClick={() => void samples.save({ id: s.id, is_top_post: s.is_top_post ? 0 : 1 })}>
+                <button className="btn" title={s.is_top_post ? "Used first. Click to unpin" : "Use this one first"} aria-label={s.is_top_post ? "Unpin sample" : "Pin sample"} onClick={() => void samples.save({ id: s.id, is_top_post: s.is_top_post ? 0 : 1 })}>
                   <Star size={14} fill={s.is_top_post ? "currentColor" : "none"} />
                 </button>
                 <button className="btn btn-danger" aria-label="Delete sample" onClick={() => void samples.remove(s.id)}>

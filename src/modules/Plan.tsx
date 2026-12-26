@@ -22,9 +22,10 @@ import {
 } from "lucide-react";
 import { Card, Empty, Notice, errorMessage, fmtNum } from "../components/ui";
 import { StreakChip, StreakDots } from "../components/StreakChip";
-import { useNow, usePostingSlots, useRows, useStreakPauses } from "../lib/hooks";
+import { useIdeas, useNow, usePostingSlots, useRows, useStreakPauses } from "../lib/hooks";
+import { topIdea } from "../lib/ideas";
 import { clock, postingStreak, type PostingStreak, type RhythmData } from "../lib/rhythmView";
-import { originalSteps, type OriginalStep } from "../lib/planLinks";
+import { nextOriginal, originalSteps, type OriginalStep } from "../lib/planLinks";
 import { draftPreview } from "../lib/studioView";
 import type { RhythmFocus } from "./Rhythm";
 import { downloadText, grokAuditHandle, grokGeneratePlan, type GrokAuditResult } from "../lib/storage";
@@ -46,7 +47,7 @@ import {
   setActivePlan,
 } from "../lib/plans";
 import { currentFocus } from "../lib/measureView";
-import type { BatchReview, DailyMetric, Draft, GrowthPlan, PlanMilestone, PublishedPost } from "../lib/types";
+import type { BatchReview, DailyMetric, Draft, GrowthPlan, Idea, PlanMilestone, PublishedPost } from "../lib/types";
 import {
   activeMilestoneIndex,
   fallbackDaysLabel,
@@ -80,13 +81,14 @@ interface PlanLinks {
   onOpenRhythm: (focus: RhythmFocus) => void;
 }
 
-export function Plan({ onOpenStudio, onOpenDraft, onOpenRhythm }: PlanLinks) {
+export function Plan({ onStartPost, onOpenStudio, onOpenDraft, onOpenRhythm }: PlanLinks & { onStartPost: () => Promise<void> }) {
   const plans = useRows<GrowthPlan>("growth_plans");
   const milestones = useRows<PlanMilestone>("plan_milestones");
   const daily = useRows<DailyMetric>("daily_metrics");
   const posts = useRows<PublishedPost>("published_posts");
   const reviews = useRows<BatchReview>("batch_reviews");
   const drafts = useRows<Draft>("drafts");
+  const { ideas } = useIdeas();
   const slots = usePostingSlots();
   const pauses = useStreakPauses();
   const now = useNow(60_000);
@@ -152,7 +154,7 @@ export function Plan({ onOpenStudio, onOpenDraft, onOpenRhythm }: PlanLinks) {
               </span>
             </section>
           )}
-          <TodayExecution plan={plan} daily={daily.rows} rhythm={rhythm} now={now} milestones={planMilestones} onOpenStudio={onOpenStudio} onOpenDraft={onOpenDraft} onOpenRhythm={onOpenRhythm} />
+          <TodayExecution topIdea={topIdea(ideas)} onStartPost={() => onStartPost().catch((e: unknown) => setMsg({ tone: "bad", text: e instanceof Error ? e.message : String(e) }))} plan={plan} daily={daily.rows} rhythm={rhythm} now={now} milestones={planMilestones} onOpenStudio={onOpenStudio} onOpenDraft={onOpenDraft} onOpenRhythm={onOpenRhythm} />
           <Roadmap plan={plan} milestones={planMilestones} save={milestones.save} remove={milestones.remove} now={now} />
           <div className="grid gap-4 xl:grid-cols-2">
             <HookBank plan={plan} onOpenStudio={onOpenStudio} />
@@ -387,6 +389,8 @@ function OriginalRow({ n, step, onOpenStudio, onOpenDraft, onOpenRhythm }: { n: 
 }
 
 function TodayExecution({
+  topIdea: top,
+  onStartPost,
   plan,
   daily,
   rhythm,
@@ -401,9 +405,19 @@ function TodayExecution({
   rhythm: RhythmData;
   now: number;
   milestones: PlanMilestone[];
+  /** What Start Post opens, or null when the Idea Bank is empty. */
+  topIdea: Idea | null;
+  onStartPost: () => Promise<void>;
 } & PlanLinks) {
+  const [starting, setStarting] = useState(false);
   const posts = rhythm.posts;
   const steps = originalSteps(rhythm, plan.daily_post_target, now);
+  const next = nextOriginal(steps, plan.daily_post_target);
+  const start = () => {
+    setStarting(true);
+    // Leaving Plan unmounts this section, so the button only comes back when starting failed.
+    void onStartPost().finally(() => setStarting(false));
+  };
   const pace = planPace(plan, latestFollowers(daily, plan.start_followers), now);
   const today = localDay(new Date(now));
   const originalsToday = posts.filter((p) => localDay(new Date(p.published_at)) === today).length;
@@ -495,6 +509,15 @@ function TodayExecution({
           {attention > 0 && <Pill tone="amber">{attention} need{attention === 1 ? "s" : ""} attention</Pill>}
         </div>
       </header>
+      <div className="plan-start">
+        <span className="plan-start-text">
+          <span className="plan-start-kicker">{top ? "Next up from your Idea Bank" : "Your Idea Bank is empty"}</span>
+          <span className="plan-start-title">{top ? top.title : "Find a post or a headline worth writing about in 01 Scout"}</span>
+        </span>
+        <button className={"btn plan-start-btn " + (next.extra ? "" : "btn-primary")} disabled={starting} onClick={start} title={top ? "Opens this idea in 02 Studio, ready to brainstorm hooks" : "Opens 01 Scout"}>
+          {next.extra ? "Start an extra post" : `Start Post ${next.n} of ${next.total}`} <ArrowRight size={14} />
+        </button>
+      </div>
       <ul className="plan-exec-list">
         {items.map((item) => (
           <li key={item.key} className="plan-exec-item">

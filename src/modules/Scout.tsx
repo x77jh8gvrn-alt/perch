@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
-import { Bell, Check, ExternalLink, Eye, Lightbulb, PenLine, Plus, Quote, Radar, RefreshCw, Rss, Search, Sparkles, Trash2, TrendingUp, X, Zap } from "lucide-react";
+import { ArrowRight, Bell, Check, ExternalLink, Eye, Lightbulb, PenLine, Plus, Quote, Radar, RefreshCw, Rss, Search, Sparkles, Trash2, TrendingUp, X } from "lucide-react";
 import { Empty, Notice, errorMessage, fmtNum } from "../components/ui";
 import { PillarChips, PillarTag } from "../components/PillarChips";
 import { useIdeas, useLocalSetting, useNow, useRows } from "../lib/hooks";
 import { fetchFeed, openExternal, upsertIdea, upsertRow, xSearchUrl } from "../lib/storage";
 import { activePlan, planPillars, type Pillar } from "../lib/plans";
 import { ideaFromFeed, ideaFromScout, savedSourceUrls, type IdeaInput } from "../lib/ideas";
-import { normalizeXHandle, parseXPostUrl, xPostTime } from "../lib/channels/xRules";
+import { normalizeXHandle } from "../lib/channels/xRules";
 import { DEFAULT_HOURS, runScout, setScoutAuto, useScoutRun } from "../lib/scoutRunner";
 import {
   auditionCountdown,
@@ -15,7 +15,6 @@ import {
   queryKeywords,
   radarPosts,
   refreshCountdown,
-  velocityAt,
   velocityLabel,
   watchedHandles,
   type RadarPost,
@@ -23,6 +22,7 @@ import {
 } from "../lib/scoutView";
 import type { Draft, FeedItem, GrowthPlan, ScoutItem } from "../lib/types";
 import { IdeaBank } from "./IdeaBank";
+import { AddPost } from "./ScoutCapture";
 
 export type ScoutTab = "radar" | "ideas";
 
@@ -131,11 +131,10 @@ function RadarView({ pillars, savedUrls, onOpenDraft }: { pillars: Pillar[]; sav
       setSavedHere((s) => new Set(s).add(key));
     });
 
-  const toStudio = (p: RadarPost, mode: "quote" | "original") =>
+  /** Opens Studio at step 1 with the post as the seed. */
+  const toStudio = (item: ScoutItem, pillar: string, mode: "quote" | "original") =>
     guard(async () => {
-      const { item, fit } = p;
       const nowIso = new Date().toISOString();
-      const pillar = fit.pillar ?? "";
       const quote = mode === "quote";
       const draft = await upsertRow<Draft>("drafts", {
         body: quote ? "" : item.original_angle ?? "",
@@ -147,8 +146,9 @@ function RadarView({ pillars, savedUrls, onOpenDraft }: { pillars: Pillar[]; sav
         created_at: nowIso,
         updated_at: nowIso,
       });
-      const angle = quote && item.quote_angle ? "\n\nAngle: " + item.quote_angle : "";
-      onOpenDraft(draft.id, { context: (item.author ? item.author + ": " : "") + item.body + angle, label: quote ? "Quoting" + (item.url ? " " + item.url : " a post from Scout") : "Inspired by a post in Scout" });
+      const idea = quote ? item.quote_angle : item.original_angle;
+      const angle = idea ? "\n\nAngle: " + idea : "";
+      onOpenDraft(draft.id, { context: (item.author ? item.author + ": " : "") + item.body + angle, label: quote ? "Quoting" + (item.url ? " " + item.url : " a post from Scout") : "Inspired by " + (item.author ? item.author + " in Scout" : "a post in Scout") });
     });
 
   return (
@@ -215,8 +215,8 @@ function RadarView({ pillars, savedUrls, onOpenDraft }: { pillars: Pillar[]; sav
                   now={now}
                   saved={savedHere.has("post:" + p.item.id) || Boolean(p.item.url && savedUrls.has(p.item.url))}
                   onSave={() => void saveIdea("post:" + p.item.id, ideaFromScout(p.item, p.fit.pillar ?? ""))}
-                  onQuote={() => void toStudio(p, "quote")}
-                  onOriginal={() => void toStudio(p, "original")}
+                  onQuote={() => void toStudio(p.item, p.fit.pillar ?? "", "quote")}
+                  onOriginal={() => void toStudio(p.item, p.fit.pillar ?? "", "original")}
                   onRemove={() => void guard(() => scout.remove(p.item.id))}
                 />
               ))}
@@ -228,9 +228,9 @@ function RadarView({ pillars, savedUrls, onOpenDraft }: { pillars: Pillar[]; sav
       </div>
 
       <aside className="sc-rail">
+        <AddPost items={scout.rows} pillars={pillars} save={scout.save} onSend={(item) => toStudio(item, item.lane ?? matchPillar(item.body, null, pillars)?.pillar ?? "", "original")} />
         <Queries items={scout.rows.filter((r) => r.source === "query")} save={scout.save} remove={scout.remove} pillars={pillars} />
         <Watchlist items={scout.rows.filter((r) => r.source === "watchlist")} save={scout.save} remove={scout.remove} />
-        <AddPost save={scout.save} pillars={pillars} />
       </aside>
     </div>
   );
@@ -302,8 +302,8 @@ function PostCard({
         <p className="sc-why"><strong>Why quote it:</strong> {fit.reason}{item.why ? " " + item.why : ""}</p>
         <div className="sc-actions">
           <SaveButton saved={saved} onSave={onSave} label="Save to Idea Bank" />
-          <button className="studio-mini-btn sc-primary" onClick={onQuote}><Quote size={12} /> Quote in Studio</button>
-          <button className="studio-mini-btn" onClick={onOriginal}><PenLine size={12} /> Original in Studio</button>
+          <button className="studio-mini-btn sc-primary" onClick={onOriginal} title="Write your own post about this in 02 Studio"><PenLine size={12} /> Send to Studio <ArrowRight size={12} /></button>
+          <button className="studio-mini-btn" onClick={onQuote} title="Quote this post in 02 Studio"><Quote size={12} /> Quote in Studio</button>
           {item.url && <button className="icon-btn" onClick={() => void openExternal(item.url as string)} aria-label="Open post on X" title="Open post on X"><ExternalLink size={13} /></button>}
           <button className="icon-btn" onClick={onRemove} aria-label="Remove post" title="Remove post"><Trash2 size={13} /></button>
         </div>
@@ -384,54 +384,6 @@ function Watchlist({ items, save, remove }: { items: ScoutItem[]; save: Save; re
         <button className="btn" disabled={!handle} onClick={() => void add()}><Plus size={14} /> Watch</button>
       </div>
     </section>
-  );
-}
-
-function AddPost({ save, pillars }: { save: Save; pillars: Pillar[] }) {
-  const empty = { url: "", author: "", body: "", postedAt: "", views: "", lane: "" };
-  const [f, setF] = useState(empty);
-  const set = (patch: Partial<typeof empty>) => setF((x) => ({ ...x, ...patch }));
-  const linkTime = xPostTime(f.url);
-  const add = async () => {
-    if (!f.body.trim() && !f.url.trim()) return;
-    const nowIso = new Date().toISOString();
-    const posted = f.postedAt ? new Date(f.postedAt).toISOString() : linkTime ? new Date(linkTime).toISOString() : nowIso;
-    const views = f.views ? Number(f.views) : null;
-    const handle = parseXPostUrl(f.url)?.handle;
-    await save({
-      source: "train",
-      url: f.url.trim() || null,
-      author: f.author.trim() || (handle ? "@" + handle : null),
-      body: f.body.trim(),
-      posted_at: posted,
-      views,
-      views_per_hour: velocityAt(views, posted, nowIso),
-      lane: f.lane || null,
-      saved_at: nowIso,
-    });
-    setF(empty);
-  };
-  return (
-    <details className="panel sc-section sc-add">
-      <summary className="sc-title"><Zap size={14} className="plan-tone-emerald sc-tone-text" /> Add a post you spotted</summary>
-      <div className="sc-form">
-        <input className="input" placeholder="https://x.com/…/status/…" aria-label="Post link" value={f.url} onChange={(e) => set({ url: e.target.value })} />
-        <input className="input" placeholder="@author" aria-label="Author" value={f.author} onChange={(e) => set({ author: e.target.value })} />
-        <textarea className="input" rows={2} placeholder="Post text" aria-label="Post text" value={f.body} onChange={(e) => set({ body: e.target.value })} />
-        <div className="sc-form-row">
-          <input className="input" type="number" min={0} placeholder="Views so far" aria-label="Views so far" value={f.views} onChange={(e) => set({ views: e.target.value })} />
-          <select className="input" value={f.lane} onChange={(e) => set({ lane: e.target.value })} aria-label="Lane">
-            <option value="">Auto lane</option>
-            {pillars.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
-          </select>
-        </div>
-        <label>
-          <span className="label">{linkTime ? "Posted at (read from the link)" : "Posted at (defaults to now)"}</span>
-          <input className="input" type="datetime-local" value={f.postedAt} onChange={(e) => set({ postedAt: e.target.value })} />
-        </label>
-        <button className="btn" disabled={!f.url.trim() && !f.body.trim()} onClick={() => void add()}><Plus size={14} /> Add to radar</button>
-      </div>
-    </details>
   );
 }
 

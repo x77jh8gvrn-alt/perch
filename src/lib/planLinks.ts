@@ -28,6 +28,16 @@ export function originalSteps(data: RhythmData, target: number, now: number): Or
   return steps.slice(0, n);
 }
 
+/**
+ * Which of today's originals to start next. Posts that are out and drafts that already have a slot today are
+ * taken care of. `extra` is true when that covers the whole target.
+ */
+export function nextOriginal(steps: OriginalStep[], target: number): { n: number; total: number; extra: boolean } {
+  const total = Math.max(1, Math.round(target) || 1);
+  const covered = steps.filter((s) => s.kind === "post" || s.kind === "draft").length;
+  return { n: Math.min(covered + 1, total), total, extra: covered >= total };
+}
+
 /** First and last plan day of a milestone, from its title or its week number. */
 export function milestoneDays(m: Pick<PlanMilestone, "title" | "week_number">, targetDays: number): { from: number; to: number } | null {
   const label = parseMilestoneTitle(m.title, m.week_number).daysLabel ?? fallbackDaysLabel(m.week_number, targetDays);
