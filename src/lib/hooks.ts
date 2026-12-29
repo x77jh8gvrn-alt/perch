@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { getJobs, subscribeJobs, type JobsState } from "./jobs";
 import { IDEAS_CHANGED_EVENT, MEMORY_CHANGED_EVENT, RHYTHM_CHANGED_EVENT, TODAY_CHANGED_EVENT, listTodayFeed, ROWS_CHANGED_EVENT, X_PUBLISH_CHANGED_EVENT, deleteRow, getStreakPauses, listIdeas, listLearningRules, listPostLearnings, listPostingSlots, listReplyRadar, listRows, upsertRow, xPublishStatus, type XPublishStatus } from "./storage";
 import type { Idea, TableName } from "./types";
 import { subscribeDbChanges } from "./dbReload";
@@ -171,4 +172,9 @@ export function useLocalSetting<T>(key: string, initial: T): [T, (v: T) => void]
     [key],
   );
   return [value, set];
+}
+
+/** App-level background jobs (Find new posts, Draft from URL, Regenerate, profile scan, Measure sync). */
+export function useJobs(): JobsState {
+  return useSyncExternalStore(subscribeJobs, getJobs, getJobs);
 }

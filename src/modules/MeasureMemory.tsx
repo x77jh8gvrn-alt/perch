@@ -11,6 +11,7 @@ import type { Pillar } from "../lib/plans";
 import type { GrowthPlan, LearningRule, PostLearning, PublishedPost } from "../lib/types";
 import { ConfirmDelete } from "./RhythmDialogs";
 import { SectionHead } from "./MeasureParts";
+import { ProfileScan } from "./ProfileScan";
 import { ConfidenceBadge, EMPTY_RULE, EvidenceLink, PolarityBadge, RuleFields, ScopePill, ruleReady, toDraft } from "./MemoryParts";
 import { PostMortemDialog, type PostMortemSubject } from "./PostMortemDialog";
 
@@ -106,6 +107,7 @@ export function AccountMemory({ posts, median, pillars, plan, handle, now }: { p
       <SectionHead icon={<Brain size={14} />} title="Account Playbook Memory" note={count("active") + " active " + (count("active") === 1 ? "rule" : "rules") + " guiding Studio"}>
         <button className="studio-mini-btn" aria-expanded={adding} onClick={() => { setAdding(!adding); if (tab === "postmortems" || tab === "retired") setTab("active"); }}><Plus size={12} /> Add rule</button>
       </SectionHead>
+      <ProfileScan posts={posts} />
       {(rules.error ?? learnings.error) && <Notice tone="bad">{rules.error ?? learnings.error}</Notice>}
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
 
@@ -185,7 +187,7 @@ function AddRule({ rules, pillars, onDone }: { rules: LearningRule[]; pillars: P
     }
   };
   return (
-    <form className="mem-form" onSubmit={(e) => { e.preventDefault(); if (ruleReady(draft)) void act(() => upsertLearningRule(draft), "Rule saved. Studio uses it from now on."); }}>
+    <form className="mem-form" onSubmit={(e) => { e.preventDefault(); if (ruleReady(draft)) void act(() => upsertLearningRule({ ...draft, origin: "user" }), "Rule saved. Studio uses it from now on."); }}>
       <RuleFields draft={draft} onChange={setDraft} pillars={pillars} autoFocus />
       {same && (
         <p className="mem-same">
@@ -209,7 +211,7 @@ function RuleCard({ r, posts, pillars, run }: { r: LearningRule; posts: Publishe
   if (draft) {
     return (
       <li className={"mem-rule plan-tone-" + tone}>
-        <form className="mem-form-inline" onSubmit={(e) => { e.preventDefault(); if (ruleReady(draft)) void run(async () => { await upsertLearningRule({ id: r.id, ...draft }); setDraft(null); }); }}>
+        <form className="mem-form-inline" onSubmit={(e) => { e.preventDefault(); if (ruleReady(draft)) void run(async () => { await upsertLearningRule({ id: r.id, ...draft, origin: "user" }); setDraft(null); }); }}>
           <RuleFields draft={draft} onChange={setDraft} pillars={pillars} autoFocus />
           <div className="mem-form-foot">
             <button type="button" className="studio-mini-btn" onClick={() => setDraft(null)}>Cancel</button>

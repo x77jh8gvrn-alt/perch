@@ -8,6 +8,10 @@ Notegami runs a goal-driven creator pipeline on your Mac: **Plan → Scout → S
 
 ## Features
 
+### Profile scan and background runs (v1.5.0)
+- **Scan my profile**, in Results under Account Playbook Memory, reviews your posts since the last scan (the first scan looks at the last 30 days) and adds, strengthens, updates, or retires playbook rules. **Undo last scan** reverts those changes while keeping rules you edited afterwards.
+- Finding posts, drafting, syncing, and scanning keep running when you switch tabs.
+
 ### Today and Saved (v1.4.0)
 - **Today** is the home screen. **Find new posts** uses Grok Live X Search to spot posts taking off in the last day in your pillars and watched accounts, then writes about five ready-to-post drafts that borrow each viral post's structure in your voice, guided by your background and saved playbook rules.
 - Each discovered post is checked against X's public embed endpoints before it reaches the feed. Posts X reports as missing are dropped, and the real post text replaces the model's copy. When X cannot be reached, a post is kept only if X Search cited it.

@@ -9,6 +9,9 @@ pub struct GenerateRequest {
     pub prompt: String,
     /// Only used for local Ollama; defaults to http://localhost:11434.
     pub base_url: Option<String>,
+    /// Longer analysis across many posts, used by "Scan my profile".
+    #[serde(default)]
+    pub deep_analysis: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -28,9 +31,9 @@ pub fn default_model(provider: &str) -> &'static str {
     }
 }
 
-fn client() -> Result<reqwest::Client, String> {
+fn client(deep: bool) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(90))
+        .timeout(std::time::Duration::from_secs(if deep { 240 } else { 90 }))
         .build()
         .map_err(|e| e.to_string())
 }
@@ -43,7 +46,7 @@ async fn error_text(resp: reqwest::Response) -> String {
 }
 
 async fn openai_compatible(url: &str, key: Option<&str>, model: &str, req: &GenerateRequest) -> Result<String, String> {
-    let mut builder = client()?.post(url).json(&json!({
+    let mut builder = client(req.deep_analysis)?.post(url).json(&json!({
         "model": model,
         "messages": [
             { "role": "system", "content": req.system },
@@ -59,6 +62,9 @@ async fn openai_compatible(url: &str, key: Option<&str>, model: &str, req: &Gene
         return Err(error_text(resp).await);
     }
     let v: Value = resp.json().await.map_err(|e| e.to_string())?;
+    if req.deep_analysis && v["choices"][0]["finish_reason"].as_str() == Some("length") {
+        return Err("The AI answer was cut off. Try the scan again.".into());
+    }
     v["choices"][0]["message"]["content"]
         .as_str()
         .map(|s| s.to_string())
@@ -66,13 +72,13 @@ async fn openai_compatible(url: &str, key: Option<&str>, model: &str, req: &Gene
 }
 
 async fn anthropic(key: &str, model: &str, req: &GenerateRequest) -> Result<String, String> {
-    let resp = client()?
+    let resp = client(req.deep_analysis)?
         .post("https://api.anthropic.com/v1/messages")
         .header("x-api-key", key)
         .header("anthropic-version", "2023-06-01")
         .json(&json!({
             "model": model,
-            "max_tokens": 1500,
+            "max_tokens": if req.deep_analysis { 4096 } else { 1500 },
             "system": req.system,
             "messages": [{ "role": "user", "content": req.prompt }]
         }))
@@ -83,6 +89,9 @@ async fn anthropic(key: &str, model: &str, req: &GenerateRequest) -> Result<Stri
         return Err(error_text(resp).await);
     }
     let v: Value = resp.json().await.map_err(|e| e.to_string())?;
+    if req.deep_analysis && v["stop_reason"].as_str() == Some("max_tokens") {
+        return Err("The AI answer was cut off. Try the scan again.".into());
+    }
     v["content"][0]["text"]
         .as_str()
         .map(|s| s.to_string())
@@ -91,16 +100,21 @@ async fn anthropic(key: &str, model: &str, req: &GenerateRequest) -> Result<Stri
 
 async fn ollama(base: &str, model: &str, req: &GenerateRequest) -> Result<String, String> {
     let url = format!("{}/api/chat", base.trim_end_matches('/'));
-    let resp = client()?
-        .post(url)
-        .json(&json!({
+    let mut body = json!({
             "model": model,
             "stream": false,
             "messages": [
                 { "role": "system", "content": req.system },
                 { "role": "user", "content": req.prompt }
             ]
-        }))
+        });
+    if req.deep_analysis {
+        // Ollama otherwise silently drops the beginning of prompts longer than its default context.
+        body["options"] = json!({ "num_ctx": 32768, "num_predict": 4096 });
+    }
+    let resp = client(req.deep_analysis)?
+        .post(url)
+        .json(&body)
         .send()
         .await
         .map_err(|e| format!("could not reach Ollama: {e}"))?;
@@ -108,6 +122,9 @@ async fn ollama(base: &str, model: &str, req: &GenerateRequest) -> Result<String
         return Err(error_text(resp).await);
     }
     let v: Value = resp.json().await.map_err(|e| e.to_string())?;
+    if req.deep_analysis && v["done_reason"].as_str() == Some("length") {
+        return Err("The AI answer was cut off. Try the scan again.".into());
+    }
     v["message"]["content"]
         .as_str()
         .map(|s| s.to_string())
@@ -155,7 +172,7 @@ mod tests {
 
     #[tokio::test]
     async fn missing_key_is_reported_before_any_network_call() {
-        let req = GenerateRequest { provider: "openai".into(), model: None, system: "s".into(), prompt: "p".into(), base_url: None };
+        let req = GenerateRequest { provider: "openai".into(), model: None, system: "s".into(), prompt: "p".into(), base_url: None, deep_analysis: false };
         let err = generate(req, None).await.unwrap_err();
         assert!(err.contains("no API key"));
     }

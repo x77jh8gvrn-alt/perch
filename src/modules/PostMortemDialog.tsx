@@ -161,7 +161,7 @@ export function PostMortemDialog({ subject, median, pillars, plan, rules, handle
           stronger++;
         } else {
           const { polarity, scope, rule, rationale, trigger_type, trigger_value } = p;
-          await upsertLearningRule({ polarity, scope, rule, rationale, trigger_type, trigger_value, evidence_post_urls: evidence ? [evidence] : [] });
+          await upsertLearningRule({ polarity, scope, rule, rationale, trigger_type, trigger_value, evidence_post_urls: evidence ? [evidence] : [], origin: "ai" });
           added++;
         }
       }

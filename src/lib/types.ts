@@ -221,6 +221,8 @@ export interface LearningRule {
   evidence_post_urls: string[];
   created_at: string;
   updated_at: string;
+  /** Who wrote it: "user", "ai" (post-mortem), "scan" (profile scan). Empty for rules saved before v1.5. */
+  origin?: string;
 }
 
 export type Provider = "xai" | "openai" | "anthropic" | "ollama";

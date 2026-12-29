@@ -391,6 +391,11 @@ export async function exportBackup(): Promise<Record<string, unknown>> {
   out.post_learnings = await listPostLearnings();
   out.learning_rules = await listLearningRules();
   out.today_feed = await listTodayFeed();
+  out.profile_scan = {
+    state: await getProfileScanState(),
+    analyzed: await listAnalyzedScanPosts(),
+    scans: await listProfileScans(1000),
+  };
   return out;
 }
 
@@ -526,6 +531,7 @@ export interface GenerateRequest {
   system: string;
   prompt: string;
   base_url?: string | null;
+  deep_analysis?: boolean;
 }
 
 export async function aiGenerate(request: GenerateRequest): Promise<{ provider: string; model: string; text: string }> {
@@ -812,5 +818,104 @@ export async function grokViralDiscover(input: {
   handle?: string | null;
 }): Promise<GrokViralDiscoverResult> {
   if (isTauri()) return invoke<GrokViralDiscoverResult>("grok_viral_discover", { input });
+  throw new Error(NATIVE_ONLY);
+}
+
+// ---------- Profile scan ("Scan my profile"). SQLite in the native app, localStorage in the browser preview. ----------
+
+export const SCAN_CHANGED_EVENT = "perch:scan-changed";
+
+function scanChanged<T>(value: T): T {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(SCAN_CHANGED_EVENT));
+  return value;
+}
+
+export interface ProfileScanState {
+  horizon_at: string;
+  cursor_at: string;
+  last_scan_at: string;
+  last_scan_id: string;
+}
+
+export interface ProfileScanRecord {
+  id: string;
+  started_at: string;
+  finished_at: string;
+  status: string;
+  analyzed_count: number;
+  summary: string;
+  changes: unknown[];
+  undo: Record<string, unknown>;
+  undone_at: string | null;
+}
+
+const lsObj = <T,>(name: string, fallback: T): T => {
+  try {
+    const raw = localStorage.getItem(LS_PREFIX + name);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+export async function getProfileScanState(): Promise<ProfileScanState> {
+  if (isTauri()) return invoke<ProfileScanState>("profile_scan_state");
+  return lsObj<ProfileScanState>("profile_scan_state", { horizon_at: "", cursor_at: "", last_scan_at: "", last_scan_id: "" });
+}
+
+export async function saveProfileScanState(input: Partial<ProfileScanState>): Promise<ProfileScanState> {
+  if (isTauri()) return scanChanged(await invoke<ProfileScanState>("profile_scan_save_state", { input }));
+  const next = { ...(await getProfileScanState()), ...defined(input) };
+  localStorage.setItem(LS_PREFIX + "profile_scan_state", JSON.stringify(next));
+  return scanChanged(next);
+}
+
+export async function listAnalyzedScanPosts(): Promise<string[]> {
+  if (isTauri()) return invoke<string[]>("profile_scan_analyzed");
+  return lsList<{ post_key: string }>("profile_scan_posts").map((p) => p.post_key);
+}
+
+export async function markScanPostsAnalyzed(posts: { post_key: string; published_at: string }[], scanId: string): Promise<void> {
+  if (isTauri()) {
+    await invoke("profile_scan_mark", { posts, scanId });
+  } else {
+    const rows = lsList<{ post_key: string; published_at: string; scan_id: string; analyzed_at: string }>("profile_scan_posts");
+    for (const p of posts) if (!rows.some((r) => r.post_key === p.post_key)) rows.push({ ...p, scan_id: scanId, analyzed_at: new Date().toISOString() });
+    lsPut("profile_scan_posts", rows);
+  }
+  scanChanged(undefined);
+}
+
+export async function unmarkScanPosts(scanId: string): Promise<void> {
+  if (isTauri()) await invoke("profile_scan_unmark", { scanId });
+  else lsPut("profile_scan_posts", lsList<{ scan_id: string }>("profile_scan_posts").filter((r) => r.scan_id !== scanId));
+  scanChanged(undefined);
+}
+
+export async function listProfileScans(limit = 20): Promise<ProfileScanRecord[]> {
+  if (isTauri()) return invoke<ProfileScanRecord[]>("profile_scan_list", { limit });
+  return lsList<ProfileScanRecord>("profile_scans").sort((a, b) => b.finished_at.localeCompare(a.finished_at)).slice(0, limit);
+}
+
+export async function saveProfileScan(scan: Partial<ProfileScanRecord> & { id: string }): Promise<ProfileScanRecord> {
+  if (isTauri()) return scanChanged(await invoke<ProfileScanRecord>("profile_scan_save", { scan }));
+  const rows = lsList<ProfileScanRecord>("profile_scans");
+  const old = rows.find((r) => r.id === scan.id);
+  const now = new Date().toISOString();
+  const next: ProfileScanRecord = { started_at: now, finished_at: now, status: "done", analyzed_count: 0, summary: "", changes: [], undo: {}, undone_at: null, ...old, ...defined(scan) };
+  lsPut("profile_scans", [...rows.filter((r) => r.id !== scan.id), next]);
+  return scanChanged(next);
+}
+
+/** Puts a rule back exactly as a scan found it. Used by Undo. */
+export async function restoreLearningRuleSnapshot(rule: LearningRule): Promise<void> {
+  if (isTauri()) await invoke("restore_learning_rule_snapshot", { rule });
+  else saveRule(rule);
+  memoryChanged(undefined);
+}
+
+/** The owner's own original and quote posts since a date, read week by week through X Search. */
+export async function grokProfilePosts(handle: string, since: string): Promise<GrokMetricsResult> {
+  if (isTauri()) return invoke<GrokMetricsResult>("grok_profile_posts", { handle, since });
   throw new Error(NATIVE_ONLY);
 }

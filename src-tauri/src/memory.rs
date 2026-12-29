@@ -152,7 +152,7 @@ pub fn delete_learning(conn: &Connection, id: &str) -> Result<(), String> {
 
 // ---- Playbook rules ----
 
-const RULE_COLS: &str = "id, polarity, scope, rule, rationale, trigger_type, trigger_value, confidence, evidence_count, evidence_post_urls, created_at, updated_at";
+const RULE_COLS: &str = "id, polarity, scope, rule, rationale, trigger_type, trigger_value, confidence, evidence_count, evidence_post_urls, created_at, updated_at, origin";
 
 fn rule_json(r: &Row) -> rusqlite::Result<Value> {
     let mut out = Map::new();
@@ -269,11 +269,12 @@ pub fn upsert_rule(conn: &Connection, input: &Map<String, Value>) -> Result<Valu
     let id = id.unwrap_or_else(|| format!("rule-{}", uuid::Uuid::new_v4()));
     conn.execute(
         &format!(
-            "INSERT INTO learning_rules ({RULE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            "INSERT INTO learning_rules ({RULE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(id) DO UPDATE SET polarity = excluded.polarity, scope = excluded.scope, rule = excluded.rule,
                rationale = excluded.rationale, trigger_type = excluded.trigger_type, trigger_value = excluded.trigger_value,
                confidence = excluded.confidence, evidence_count = excluded.evidence_count,
-               evidence_post_urls = excluded.evidence_post_urls, updated_at = excluded.updated_at"
+               evidence_post_urls = excluded.evidence_post_urls, updated_at = excluded.updated_at,
+               origin = excluded.origin"
         ),
         params![
             id,
@@ -287,7 +288,8 @@ pub fn upsert_rule(conn: &Connection, input: &Map<String, Value>) -> Result<Valu
             evidence_count,
             json!(links).to_string(),
             text(input, old, "created_at", &ts),
-            ts
+            ts,
+            text(input, old, "origin", "")
         ],
     )
     .map_err(|e| e.to_string())?;

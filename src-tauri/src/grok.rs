@@ -595,6 +595,156 @@ pub async fn refresh_metrics(key: &str, handle: &str, model: Option<String>) -> 
     Ok(out)
 }
 
+
+/// Splits [since, until] into windows of at most `days` days, oldest first, as YYYY-MM-DD pairs.
+/// X Search takes whole days, and a short window makes it list more of the posts in it.
+pub fn date_windows(since: &str, until: &str, days: i64) -> Vec<(String, String)> {
+    let parse = |d: &str| chrono::NaiveDate::parse_from_str(d.get(..10).unwrap_or(d), "%Y-%m-%d").ok();
+    let (Some(start), Some(end)) = (parse(since), parse(until)) else {
+        return vec![(since.to_string(), until.to_string())];
+    };
+    let mut out = Vec::new();
+    let mut from = start;
+    while from <= end {
+        let to = (from + chrono::Duration::days(days.max(1))).min(end + chrono::Duration::days(1));
+        out.push((from.format("%Y-%m-%d").to_string(), to.format("%Y-%m-%d").to_string()));
+        from = to;
+    }
+    if out.is_empty() {
+        out.push((start.format("%Y-%m-%d").to_string(), (end + chrono::Duration::days(1)).format("%Y-%m-%d").to_string()));
+    }
+    out
+}
+
+/// The owner's own original and quote posts between two dates, read week by week through X Search so fewer
+/// posts are missed than in one long request. Replies and reposts are left out. Numbers still come from Grok.
+pub async fn profile_posts(key: &str, handle: &str, since: &str, until: Option<&str>, model: Option<String>) -> Result<MetricsResult, String> {
+    let h = clean_handle(handle);
+    if h.is_empty() {
+        return Err("Set your X handle in Plan or Studio first.".into());
+    }
+    let model = model_of(&model);
+    let until = until.map(str::to_string).unwrap_or_else(|| day(0));
+    let windows = date_windows(since, &until, 7);
+    let mut posts: Vec<MetricPost> = Vec::new();
+    let mut citations: Vec<String> = Vec::new();
+    let mut followers = None;
+    for (from, to) in windows {
+        let prompt = format!(
+            "Use X Search to list EVERY post by @{h} published from {from} up to {to}: original posts and quote posts only.              Do NOT include replies (posts that answer someone, including replies in @{h}'s own threads) and do NOT include reposts.              Search several times with different queries if needed (for example from:{h} -filter:replies, and from:{h} filter:quote) so no original or quote post is missed.              Give each post's full text and engagement, plus the account's current follower count.
+             Return JSON: {{\"followers\" (number or null), \"posts\": [{{\"body\", \"url\" (https://x.com/{h}/status/<id>), \"published_at\" (ISO 8601 or null), \"views\", \"likes\", \"replies\", \"reposts\", \"bookmarks\"}}]}}."
+        );
+        let mut body = build_request(&model, JSON_RULE, &prompt, None, std::slice::from_ref(&h), 6);
+        body["tools"][0]["from_date"] = json!(from);
+        body["tools"][0]["to_date"] = json!(to);
+        let parsed = match call(key, &body).await {
+            Ok(resp) => {
+                citations.extend(extract_citations(&resp));
+                if resp["status"].as_str() == Some("incomplete") || resp["status"].as_str() == Some("failed") {
+                    Err("xAI returned an incomplete response".to_string())
+                } else {
+                    extract_output_text(&resp).and_then(|t| {
+                        let v = extract_json_object(&t)?;
+                        if !v.get("posts").is_some_and(|p| p.is_array()) {
+                            return Err("xAI response did not contain a list of posts".to_string());
+                        }
+                        parse_metrics(&t, &h)
+                    })
+                }
+            }
+            Err(e) => Err(e),
+        };
+        match parsed {
+            Ok(res) => {
+                if res.followers.is_some() {
+                    followers = res.followers;
+                }
+                for p in res.posts {
+                    let own = url_could_be_own(&p.url, &h);
+                    if !own || is_reply_or_repost(&p.body) {
+                        continue;
+                    }
+                    let dup = posts.iter().any(|q| crate::memory::same_post(&q.url, &p.url));
+                    if !dup {
+                        posts.push(p);
+                    }
+                }
+            }
+            Err(e) => {
+                // Never report a partial fetch as complete, or the scan would skip this week's posts.
+                return Err(format!("Could not read posts from {from} to {to}: {e}"));
+            }
+        }
+    }
+    let posts = verify_own_posts(posts, &citations, &h).await;
+    Ok(MetricsResult { handle: h, followers, posts, citations, model })
+}
+
+/// A status URL whose handle is the owner's, or an /i/status link with no handle (checked against X later).
+pub fn url_could_be_own(url: &str, handle: &str) -> bool {
+    match crate::x_fetch::parse_post_url(url) {
+        Some(r) => r.handle.map(|x| x.eq_ignore_ascii_case(handle)).unwrap_or(true),
+        None => false,
+    }
+}
+
+/// Keeps only posts X's public embed endpoints confirm were written by the owner, the same way
+/// grok_viral_discover checks discovered posts. When X cannot answer, a post stays only if its URL names the
+/// owner or X Search cited that exact status. Posts X says are missing, or that belong to someone else, go.
+pub fn apply_own_post_checks(posts: Vec<MetricPost>, checks: Vec<PostCheck>, citations: &[String], handle: &str) -> Vec<MetricPost> {
+    let cited = status_ids_in(citations);
+    let mut out = Vec::new();
+    for (mut post, check) in posts.into_iter().zip(checks) {
+        let parsed = crate::x_fetch::parse_post_url(&post.url);
+        let id = parsed.as_ref().map(|r| r.id.clone()).unwrap_or_default();
+        let url_handle = parsed.as_ref().and_then(|r| r.handle.clone()).map(|x| clean_handle(&x)).unwrap_or_default();
+        match check {
+            PostCheck::Found(f) => {
+                match f.handle.as_deref().map(clean_handle).filter(|x| !x.is_empty()) {
+                    Some(real) if !real.eq_ignore_ascii_case(handle) => continue,
+                    Some(real) => post.url = crate::x_fetch::PostRef { handle: Some(real), id: id.clone() }.url(),
+                    None if url_handle.is_empty() && !cited.contains(&id) => continue,
+                    None => {}
+                }
+                if f.posted_at.is_some() && post.published_at.is_none() {
+                    post.published_at = f.posted_at.clone();
+                }
+                out.push(post);
+            }
+            PostCheck::Missing => {}
+            PostCheck::Unknown => {
+                if url_handle.eq_ignore_ascii_case(handle) || (!id.is_empty() && cited.contains(&id)) {
+                    out.push(post);
+                }
+            }
+        }
+    }
+    out
+}
+
+async fn verify_own_posts(posts: Vec<MetricPost>, citations: &[String], handle: &str) -> Vec<MetricPost> {
+    let mut checks = Vec::with_capacity(posts.len());
+    for chunk in posts.chunks(5) {
+        let results = futures_util_join(chunk.iter().map(|p| async move {
+            match crate::x_fetch::fetch(&p.url).await {
+                Ok(f) if f.source == "syndication" || f.source == "oembed" => PostCheck::Found(f),
+                Ok(f) if f.note.as_deref().is_some_and(|n| n.contains("deleted or not public")) => PostCheck::Missing,
+                Ok(_) => PostCheck::Unknown,
+                Err(_) => PostCheck::Unknown,
+            }
+        }))
+        .await;
+        checks.extend(results);
+    }
+    apply_own_post_checks(posts, checks, citations, handle)
+}
+
+/// Replies start with @someone, reposts with "RT @".
+pub fn is_reply_or_repost(body: &str) -> bool {
+    let b = body.trim_start();
+    b.starts_with('@') || b.starts_with("RT @") || b.starts_with("RT@")
+}
+
 /// The post with this id in a metrics answer. Any other post is ignored, so numbers never come from a different one.
 pub fn pick_post(posts: Vec<MetricPost>, id: &str) -> Option<MetricPost> {
     posts.into_iter().find(|p| crate::x_fetch::parse_post_url(&p.url).is_some_and(|r| r.id == id))
@@ -1032,6 +1182,15 @@ mod tests {
     }
 
     #[test]
+    fn date_windows_cover_the_range_in_weeks() {
+        let w = date_windows("2026-12-01T10:00:00Z", "2026-12-20", 7);
+        assert_eq!(w, vec![("2026-12-01".into(), "2026-12-08".into()), ("2026-12-08".into(), "2026-12-15".into()), ("2026-12-15".into(), "2026-12-21".into())]);
+        assert_eq!(date_windows("2026-12-20", "2026-12-20", 7).len(), 1);
+        assert!(is_reply_or_repost("@bob thanks"));
+        assert!(is_reply_or_repost("RT @bob: hi"));
+        assert!(!is_reply_or_repost("I've lived on 3 continents"));
+    }
+
     fn cleans_handles() {
         assert_eq!(clean_handle(" @JSDevlife! "), "JSDevlife");
     }

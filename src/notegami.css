@@ -189,6 +189,11 @@ aside[data-tauri-drag-region] {
    Simplified Today & Saved feed + collapsible sidebar More
    ========================================================================== */
 
+.nav-job {
+  color: var(--accent, #6366f1);
+  flex-shrink: 0;
+}
+
 .nav-count {
   display: inline-flex;
   align-items: center;
@@ -577,3 +582,74 @@ aside[data-tauri-drag-region] {
   background: var(--panel-2);
   border-color: var(--border);
 }
+
+/* ==========================================================================
+   Account Playbook Memory: "Scan my profile" panel
+   ========================================================================== */
+
+.mem-scan {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 4px 0 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--accent-border);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 9%, transparent), color-mix(in srgb, #38bdf8 6%, transparent) 60%, transparent),
+    var(--panel);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 55%, transparent);
+}
+.dark .mem-scan {
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 16%, transparent), color-mix(in srgb, #38bdf8 8%, transparent) 60%, transparent),
+    var(--panel);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 8%, transparent);
+}
+.mem-scan-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.mem-scan-head .btn { flex-shrink: 0; }
+.mem-scan-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--plan-recessed);
+}
+.mem-scan-summary { font-size: 13px; font-weight: 600; color: var(--text); }
+.mem-scan-changes { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 0; padding: 0; list-style: none; }
+.mem-scan-changes li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.mem-scan-kind {
+  flex-shrink: 0;
+  min-width: 86px;
+  margin-top: 1px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: var(--panel);
+}
+.mem-scan-new { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.mem-scan-strengthened { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--border)); background: color-mix(in srgb, var(--ok) 9%, transparent); }
+.mem-scan-updated { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); background: color-mix(in srgb, var(--warn) 9%, transparent); }
+.mem-scan-retired { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 32%, var(--border)); background: color-mix(in srgb, var(--bad) 8%, transparent); }
+.mem-scan-evidence { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: 6px; vertical-align: baseline; }
+.mem-scan .rh-link { font-size: 12px; }
+.mem-scan-result { gap: 9px; padding: 12px 14px; overflow-wrap: anywhere; }
+.mem-scan-changes { gap: 0; margin-top: 3px; }
+.mem-scan-changes li { padding: 9px 0; gap: 10px; border-top: 1px solid var(--border); }
+.mem-scan-changes li:last-child { padding-bottom: 0; }
+.mem-scan-evidence { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 4px 0 0; }
+.mem-scan-evidence > * { max-width: 100%; min-width: 0; }

@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Command as CommandIcon,
   Image,
+  Loader2,
   Moon,
   PenLine,
   Radar,
@@ -30,7 +31,8 @@ import { Settings } from "./modules/Settings";
 import { downloadText, exportBackup, isTauri, listIdeas, listRows, listenNative } from "./lib/storage";
 import { ideaSeedText, openIdeaDraft, topIdea } from "./lib/ideas";
 import { activePlan, exportPlanBundle, planPillars } from "./lib/plans";
-import { useLocalSetting, useRows, useTodayFeed } from "./lib/hooks";
+import { useJobs, useLocalSetting, useRows, useTodayFeed } from "./lib/hooks";
+import { resultsRunning, todayBadge } from "./lib/jobs";
 import { runScout, startScoutAutoRefresh } from "./lib/scoutRunner";
 import { QUICK_CAPTURE_EVENT, isQuickCaptureKey } from "./lib/quickCapture";
 import { QuickCaptureModal } from "./components/QuickCaptureModal";
@@ -79,6 +81,9 @@ export default function App() {
   const [captured, setCaptured] = useState<string | null>(null);
   const plans = useRows<GrowthPlan>("growth_plans");
   const todayFeed = useTodayFeed();
+  const jobs = useJobs();
+  const todayNav = todayBadge(jobs);
+  const resultsBusy = resultsRunning(jobs);
   const pillars = useMemo(() => planPillars(activePlan(plans.rows)), [plans.rows]);
   const savedCount = useMemo(
     () => todayFeed.rows.filter((i) => i.status === "saved" || i.status === "copied").length,
@@ -328,7 +333,13 @@ export default function App() {
                 >
                   <Icon size={15} className="nav-icon" />
                   <span className="truncate">{n.label}</span>
-                  {n.id === "saved" && savedCount > 0 ? (
+                  {n.id === "today" && todayNav.running ? (
+                    <Loader2 size={13} className="nav-job ml-auto animate-spin" aria-label="Finding posts" />
+                  ) : n.id === "today" && todayNav.count > 0 ? (
+                    <span className="nav-count ml-auto" aria-label={todayNav.count + " new drafts"}>{todayNav.count}</span>
+                  ) : n.id === "measure" && resultsBusy ? (
+                    <Loader2 size={13} className="nav-job ml-auto animate-spin" aria-label="Working in Results" />
+                  ) : n.id === "saved" && savedCount > 0 ? (
                     <span className="nav-count ml-auto">{savedCount}</span>
                   ) : (
                     <span className="kbd ml-auto">⌘{i + 1}</span>

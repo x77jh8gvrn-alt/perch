@@ -3,7 +3,10 @@ import { CalendarClock, Eye, Info, Lightbulb, MessagesSquare, PenLine, Plus, Spa
 import { Empty, Notice, errorMessage, fmtDate, fmtNum } from "../components/ui";
 import { PillarTag } from "../components/PillarChips";
 import { useIdeas, useLocalSetting, useNow, usePostingSlots, useRows } from "../lib/hooks";
-import { grokRefreshMetrics, upsertIdea } from "../lib/storage";
+import { upsertIdea } from "../lib/storage";
+import { useJobs } from "../lib/hooks";
+import { clearJob, isRunning } from "../lib/jobs";
+import { startMeasureSync } from "../lib/measureSync";
 import { V2_MULTIPLIER, followerSeries, medianViews, parseAnalyticsCsv } from "../lib/analytics";
 import { localDay } from "../lib/spacing";
 import { activePlan, planPillars, targetCurve } from "../lib/plans";
@@ -50,7 +53,9 @@ export function Measure({ onOpenDraft, onOpenStudio, onOpenVisuals, onOpenIdeas,
   const range = useMemo(() => rangeFor(rangeId, now, plan?.start_date), [rangeId, now, plan]);
   const rangeLabel = rangeId === "plan" ? "since plan start" : "last " + range.days + " days";
 
-  const [busy, setBusy] = useState(false);
+  const syncJob = useJobs().jobs["measure-sync"];
+  const busy = Boolean(syncJob?.running);
+  const profileScanning = Boolean(useJobs().jobs["profile-scan"]?.running);
   const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string; ideas?: boolean } | null>(null);
   const [editing, setEditing] = useState<PublishedPost | "new" | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -98,25 +103,15 @@ export function Measure({ onOpenDraft, onOpenStudio, onOpenVisuals, onOpenIdeas,
     else await daily.save({ profile_id: 1, day, followers, replies_sent: 0, originals_posted: 0 });
   };
 
-  const sync = () =>
-    run(async () => {
-      const handle = plan?.handle || profiles.rows[0]?.handle || "";
-      if (!handle) throw new Error("Set your X handle in Studio or create a plan first.");
-      setBusy(true);
-      try {
-        const res = await grokRefreshMetrics(handle);
-        const { added, updated } = await mergePosts(
-          res.posts.map((p) => {
-            const t = p.published_at ? new Date(p.published_at) : null;
-            return { ...p, x_post_id: p.url.match(/status\/(\d+)/)?.[1] ?? null, published_at: t && !Number.isNaN(t.getTime()) ? t.toISOString() : null };
-          }),
-        );
-        if (res.followers !== null) await saveFollowers(localDay(), res.followers);
-        setMsg({ tone: "ok", text: "Grok synced " + added + " new and " + updated + " existing posts" + (res.followers !== null ? ", followers " + fmtNum(res.followers) : "") + ". Numbers come from Live X Search, so double-check anything that looks off." });
-      } finally {
-        setBusy(false);
-      }
-    });
+  const sync = () => {
+    if (isRunning("measure-sync") || isRunning("profile-scan")) {
+      setMsg({ tone: "bad", text: "Wait for the current profile scan or sync to finish." });
+      return;
+    }
+    setMsg(null);
+    clearJob("measure-sync", "all");
+    startMeasureSync();
+  };
 
   const importCsv = (file: File) =>
     run(async () => {
@@ -172,12 +167,18 @@ export function Measure({ onOpenDraft, onOpenStudio, onOpenVisuals, onOpenIdeas,
           <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void importCsv(f); e.target.value = ""; }} />
           <button className="btn" onClick={() => fileRef.current?.click()} title="Import the content CSV from X Analytics"><Upload size={14} /> <span>Import<span className="sc-wide"> CSV</span></span></button>
           <button className="btn" onClick={() => setEditing("new")}><Plus size={14} /> <span>Log<span className="sc-wide"> post</span></span></button>
-          <button className="btn btn-primary" disabled={busy} onClick={() => void sync()}><Sparkles size={14} /> {busy ? "Syncing…" : <span>Sync<span className="sc-wide"> with Grok</span></span>}</button>
+          <button className="btn btn-primary" disabled={busy || profileScanning} onClick={() => void sync()}><Sparkles size={14} /> {busy ? "Syncing…" : <span>Sync<span className="sc-wide"> with Grok</span></span>}</button>
         </div>
       </header>
 
       <div className="sc-scroll">
         {loadError && <Notice tone="bad">{loadError}</Notice>}
+        {!msg && syncJob && !syncJob.running && (syncJob.error || syncJob.notice) && (
+          <Notice tone={syncJob.error ? "bad" : "ok"}>
+            {syncJob.error ?? syncJob.notice}{" "}
+            <button className="rh-link" onClick={() => clearJob("measure-sync", "all")}>Dismiss</button>
+          </Notice>
+        )}
         {msg && (
           <Notice tone={msg.tone}>
             {msg.text} {msg.ideas && <button className="rh-link" onClick={onOpenIdeas}>Open Idea Bank</button>}

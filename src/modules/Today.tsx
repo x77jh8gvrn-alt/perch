@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Bookmark,
@@ -16,38 +16,19 @@ import {
   X,
 } from "lucide-react";
 import { activeChannel } from "../lib/channels/xAdapter";
-import { parseXPostUrl } from "../lib/channels/xRules";
-import { useLearningRules, useLocalSetting, useNow, useRows, useTodayFeed } from "../lib/hooks";
+import { useJobs, useLearningRules, useNow, useRows, useTodayFeed } from "../lib/hooks";
+import { clearJob, setJobMessage, setTodayVisible } from "../lib/jobs";
+import { startDraftFromUrl, startFindNewPosts, startRegenerate } from "../lib/todayJobs";
 import { memoryGuard } from "../lib/learningMemory";
-import { activePlan, planPillars } from "../lib/plans";
-import { watchedHandles } from "../lib/scoutView";
+import { activePlan } from "../lib/plans";
 import {
-  aiGenerate,
-  fetchXPost,
-  grokViralDiscover,
   openExternal,
   setTodayFeedStatus,
   upsertTodayFeed,
 } from "../lib/storage";
 import type { StudioSeed } from "../lib/studioSeed";
-import {
-  DEFAULT_BATCH_SIZE,
-  DEFAULT_CHAR_LIMIT,
-  dedupeViralSources,
-  filterActiveFeed,
-  findPlaceholders,
-  formatPostAge,
-  generateDraftForSource,
-  isMissingKeyError,
-  knownMetricsSummary,
-  normalizeGrokViralPost,
-  pickBestPillar,
-  rankViralSources,
-  viralSourceFromFetched,
-  type ViralSource,
-} from "../lib/todayFeed";
-import type { GrowthPlan, LearningRule, Provider, PublishedPost, ScoutItem, TodayFeedItem, VoiceSample } from "../lib/types";
-import { voiceContext } from "../lib/voice";
+import { DEFAULT_CHAR_LIMIT, filterActiveFeed, findPlaceholders, formatPostAge, isMissingKeyError, knownMetricsSummary } from "../lib/todayFeed";
+import type { GrowthPlan, LearningRule, PublishedPost, TodayFeedItem } from "../lib/types";
 import { EvidenceLink } from "./MemoryParts";
 
 export interface TodayProps {
@@ -60,228 +41,61 @@ export interface TodayProps {
 export function Today({ onOpenSettings, onOpenPlan, onOpenStudio, onOpenSaved }: TodayProps) {
   const feed = useTodayFeed();
   const plans = useRows<GrowthPlan>("growth_plans");
-  const samples = useRows<VoiceSample>("voice_samples");
-  const scoutRows = useRows<ScoutItem>("scout_items");
   const posts = useRows<PublishedPost>("published_posts");
   const rulesHook = useLearningRules();
   const now = useNow(60_000);
 
-  const [provider] = useLocalSetting<Provider>("provider", "xai");
-  const [model] = useLocalSetting<string>("model", "");
-  const [ollamaUrl] = useLocalSetting<string>("ollamaUrl", "http://localhost:11434");
-
-  const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState<{ label: string; done: number; total: number } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const jobs = useJobs();
+  const findJob = jobs.jobs["today-find"];
+  const urlJob = jobs.jobs["today-url"];
 
   const [pasteUrl, setPasteUrl] = useState("");
-  const [urlBusy, setUrlBusy] = useState(false);
-  const [regenId, setRegenId] = useState<string | null>(null);
+
+  const busy = Boolean(findJob?.running);
+  const urlBusy = Boolean(urlJob?.running);
+  const progress = busy ? findJob?.progress ?? null : urlBusy ? urlJob?.progress ?? null : null;
+  // Errors and notices live in the job store, so they are still here after switching tabs and back.
+  const error = [findJob, urlJob, jobs.jobs["today-regen"]]
+    .filter((j) => j && !j.running && j.error)
+    .sort((a, b) => (b!.finishedAt ?? 0) - (a!.finishedAt ?? 0))[0]?.error ?? null;
+  const notice = [findJob, urlJob]
+    .filter((j) => j && !j.running && j.notice)
+    .sort((a, b) => (b!.finishedAt ?? 0) - (a!.finishedAt ?? 0))[0]?.notice ?? null;
+  const dismiss = (what: "error" | "notice") => {
+    for (const k of ["today-find", "today-url", "today-regen"] as const) clearJob(k, what);
+  };
+
+  // Drafts finished while Today is on screen count as seen.
+  useEffect(() => {
+    setTodayVisible(true);
+    return () => setTodayVisible(false);
+  }, []);
+
+  // Clear the pasted link once its draft was created, even if that happened on another tab.
+  const urlDoneAt = useRef<number | null>(urlJob?.finishedAt ?? null);
+  useEffect(() => {
+    if (!urlJob || urlJob.running || urlJob.finishedAt === urlDoneAt.current) return;
+    urlDoneAt.current = urlJob.finishedAt;
+    if (!urlJob.error && (urlJob.result as { url?: string } | null)?.url === pasteUrl.trim()) setPasteUrl("");
+  }, [urlJob, pasteUrl]);
 
   const plan = useMemo(() => activePlan(plans.rows), [plans.rows]);
-  const pillars = useMemo(() => planPillars(plan), [plan]);
-  const voice = useMemo(() => voiceContext(samples.rows, plan?.handle), [samples.rows, plan?.handle]);
   const activeItems = useMemo(() => filterActiveFeed(feed.rows), [feed.rows]);
   const savedCount = useMemo(() => feed.rows.filter((i) => i.status === "saved" || i.status === "copied").length, [feed.rows]);
 
-  const generateText = useCallback(
-    async ({ system, prompt }: { system: string; prompt: string }) => {
-      const res = await aiGenerate({
-        provider,
-        model: model || null,
-        system,
-        prompt,
-        base_url: provider === "ollama" ? ollamaUrl : null,
-      });
-      return res.text;
-    },
-    [provider, model, ollamaUrl],
-  );
+  const findNewPosts = () => {
+    startFindNewPosts();
+  };
 
-  const findNewPosts = async () => {
-    if (busy || urlBusy) return;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    setProgress({ label: "Searching X for posts taking off right now…", done: 0, total: DEFAULT_BATCH_SIZE });
-    try {
-      const watched = watchedHandles(scoutRows.rows);
-      const queries = scoutRows.rows.filter((r) => r.source === "query").map((r) => r.body);
-      const res = await grokViralDiscover({
-        pillars: pillars.map((p) => p.name),
-        watched_handles: watched,
-        queries,
-        hours_back: 24,
-        handle: plan?.handle || null,
-      });
-
-      const normalized = res.posts.map(normalizeGrokViralPost).filter((p): p is ViralSource => p !== null);
-      const fresh = dedupeViralSources(normalized, feed.rows, plan?.handle);
-      if (fresh.length === 0) {
-        setNotice(
-          normalized.length > 0
-            ? "Every viral post returned is already in your feed or skipped. Try again later or paste a specific X link."
-            : "No qualifying viral posts came back from X Search this time. Try again in a few minutes or paste any X link below.",
-        );
-        return;
-      }
-
-      const ranked = rankViralSources(fresh, {
-        pillars,
-        watched: new Set(watched),
-        now: Date.now(),
-      }).slice(0, DEFAULT_BATCH_SIZE);
-
-      let created = 0;
-      let firstErr: string | null = null;
-
-      for (let i = 0; i < ranked.length; i++) {
-        const { source, score, pillar } = ranked[i];
-        setProgress({
-          label: "Writing draft " + (i + 1) + " of " + ranked.length + "…",
-          done: i,
-          total: ranked.length,
-        });
-        try {
-          const gen = await generateDraftForSource(source, {
-            voice,
-            plan,
-            pillar,
-            pillars,
-            rules: rulesHook.rows,
-            limit: DEFAULT_CHAR_LIMIT,
-            generate: generateText,
-          });
-          await upsertTodayFeed({
-            source_url: source.url,
-            source_post_id: source.postId,
-            source_author: source.author,
-            source_handle: source.handle,
-            source_author_followers: source.authorFollowers,
-            source_excerpt: source.text,
-            source_posted_at: source.postedAt,
-            source_views: source.views,
-            source_likes: source.likes,
-            source_replies: source.replies,
-            source_reposts: source.reposts,
-            source_score: score,
-            pillar,
-            structure_note: gen.structureNote,
-            draft_body: gen.draftBody,
-            status: "active",
-          });
-          created++;
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          if (!firstErr) firstErr = msg;
-          // Stop early if the AI key is missing or rejected so we don't repeat the same failure 5 times
-          if (isMissingKeyError(msg)) break;
-        }
-      }
-
-      setProgress({ label: "Done", done: ranked.length, total: ranked.length });
-      if (created > 0) {
-        setNotice("Added " + created + " fresh " + (created === 1 ? "draft" : "drafts") + " to Today.");
-      }
-      if (firstErr && created === 0) {
-        setError(firstErr);
-      } else if (firstErr) {
-        setNotice("Added " + created + " of " + ranked.length + " drafts. One item skipped: " + firstErr);
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-      setProgress(null);
+  const draftFromUrl = () => {
+    if (!pasteUrl.trim() || busy || urlBusy) return;
+    if (startDraftFromUrl(pasteUrl) === "invalid") {
+      setJobMessage("today-url", { error: "Paste a full X post link like https://x.com/handle/status/123456789." });
     }
   };
 
-  const draftFromUrl = async () => {
-    const raw = pasteUrl.trim();
-    if (!raw || busy || urlBusy) return;
-    const ref = parseXPostUrl(raw);
-    if (!ref) {
-      setError("Paste a full X post link like https://x.com/handle/status/123456789.");
-      return;
-    }
-    setUrlBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const fetched = await fetchXPost(raw);
-      const source = viralSourceFromFetched(fetched, pillars[0]?.name ?? "");
-      if (!source) {
-        throw new Error(fetched.note || "Could not read text from that X post link.");
-      }
-      const pillar = pickBestPillar(source, pillars);
-      const gen = await generateDraftForSource(source, {
-        voice,
-        plan,
-        pillar,
-        pillars,
-        rules: rulesHook.rows,
-        limit: DEFAULT_CHAR_LIMIT,
-        generate: generateText,
-      });
-      await upsertTodayFeed({
-        source_url: source.url,
-        source_post_id: source.postId,
-        source_author: source.author,
-        source_handle: source.handle,
-        source_author_followers: null,
-        source_excerpt: source.text,
-        source_posted_at: source.postedAt,
-        source_views: source.views,
-        source_likes: source.likes,
-        source_replies: source.replies,
-        source_reposts: source.reposts,
-        source_score: null,
-        pillar,
-        structure_note: gen.structureNote,
-        draft_body: gen.draftBody,
-        status: "active",
-      });
-      setPasteUrl("");
-      setNotice("Draft created from @" + (source.handle || "post") + ".");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setUrlBusy(false);
-    }
-  };
-
-  const regenerateItem = async (item: TodayFeedItem, currentBody: string) => {
-    if (regenId) return;
-    setRegenId(item.id);
-    setError(null);
-    try {
-      const source: Pick<ViralSource, "author" | "handle" | "text" | "pillar"> = {
-        author: item.source_author,
-        handle: item.source_handle,
-        text: item.source_excerpt,
-        pillar: item.pillar,
-      };
-      const gen = await generateDraftForSource(source, {
-        voice,
-        plan,
-        pillar: item.pillar || pillars[0]?.name || "",
-        pillars,
-        rules: rulesHook.rows,
-        limit: DEFAULT_CHAR_LIMIT,
-        previousDraft: currentBody,
-        generate: generateText,
-      });
-      await upsertTodayFeed({
-        id: item.id,
-        draft_body: gen.draftBody,
-        structure_note: gen.structureNote || item.structure_note,
-      });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setRegenId(null);
-    }
+  const regenerateItem = (item: TodayFeedItem, currentBody: string) => {
+    startRegenerate(item, currentBody);
   };
 
   return (
@@ -375,7 +189,7 @@ export function Today({ onOpenSettings, onOpenPlan, onOpenStudio, onOpenSaved }:
                 <SettingsIcon size={13} /> Open Settings
               </button>
             )}
-            <button className="today-icon-btn" onClick={() => setError(null)} aria-label="Dismiss error">
+            <button className="today-icon-btn" onClick={() => dismiss("error")} aria-label="Dismiss error">
               <X size={14} />
             </button>
           </div>
@@ -385,7 +199,7 @@ export function Today({ onOpenSettings, onOpenPlan, onOpenStudio, onOpenSaved }:
           <div className="today-alert today-alert-info" role="status">
             <Sparkles size={14} className="shrink-0" />
             <div className="min-w-0 flex-1 text-[13px]">{notice}</div>
-            <button className="today-icon-btn" onClick={() => setNotice(null)} aria-label="Dismiss notice">
+            <button className="today-icon-btn" onClick={() => dismiss("notice")} aria-label="Dismiss notice">
               <X size={14} />
             </button>
           </div>
@@ -420,7 +234,7 @@ export function Today({ onOpenSettings, onOpenPlan, onOpenStudio, onOpenSaved }:
                 rules={rulesHook.rows}
                 posts={posts.rows}
                 now={now}
-                regenerating={regenId === item.id}
+                regenerating={Boolean(jobs.regenerating[item.id])}
                 onRegenerate={(body) => void regenerateItem(item, body)}
                 onOpenStudio={(body) =>
                   onOpenStudio({

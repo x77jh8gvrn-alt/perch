@@ -5,6 +5,7 @@ mod grok;
 pub mod ideas;
 pub mod memory;
 pub mod today;
+pub mod scan;
 pub mod plans;
 pub mod cli;
 pub mod reviews;
@@ -169,6 +170,54 @@ async fn grok_refresh_metrics(handle: String, model: Option<String>) -> Result<g
 }
 
 // ---- Growth plan CRUD (growth_plans, plan_milestones) ----
+
+
+// ---- Profile scan ("Scan my profile" in Account Playbook Memory) ----
+
+#[tauri::command]
+fn profile_scan_state(state: State<'_, Db>) -> Result<Value, String> {
+    scan::state(&*lock(&state)?)
+}
+
+#[tauri::command]
+fn profile_scan_save_state(state: State<'_, Db>, input: Map<String, Value>) -> Result<Value, String> {
+    scan::save_state(&*lock(&state)?, &input)
+}
+
+#[tauri::command]
+fn profile_scan_analyzed(state: State<'_, Db>) -> Result<Vec<String>, String> {
+    scan::analyzed_keys(&*lock(&state)?)
+}
+
+#[tauri::command]
+fn profile_scan_mark(state: State<'_, Db>, posts: Vec<Value>, scan_id: String) -> Result<usize, String> {
+    scan::mark_analyzed(&*lock(&state)?, &posts, &scan_id)
+}
+
+#[tauri::command]
+fn profile_scan_unmark(state: State<'_, Db>, scan_id: String) -> Result<usize, String> {
+    scan::unmark_scan(&*lock(&state)?, &scan_id)
+}
+
+#[tauri::command]
+fn profile_scan_list(state: State<'_, Db>, limit: Option<i64>) -> Result<Vec<Value>, String> {
+    scan::list_scans(&*lock(&state)?, limit.unwrap_or(20))
+}
+
+#[tauri::command]
+fn profile_scan_save(state: State<'_, Db>, scan: Map<String, Value>) -> Result<Value, String> {
+    scan::save_scan(&*lock(&state)?, &scan)
+}
+
+#[tauri::command]
+fn restore_learning_rule_snapshot(state: State<'_, Db>, rule: Map<String, Value>) -> Result<(), String> {
+    scan::restore_rule_snapshot(&*lock(&state)?, &rule)
+}
+
+#[tauri::command]
+async fn grok_profile_posts(handle: String, since: String, until: Option<String>, model: Option<String>) -> Result<grok::MetricsResult, String> {
+    grok::profile_posts(&xai_key()?, &handle, &since, until.as_deref(), model).await
+}
 
 #[tauri::command]
 fn plan_list(state: State<'_, Db>) -> Result<Vec<Value>, String> {
@@ -593,7 +642,16 @@ pub fn run() {
             x_publish_status,
             x_publish_set_enabled,
             publish_to_x,
-            quick_capture_shortcut_active
+            quick_capture_shortcut_active,
+            profile_scan_state,
+            profile_scan_save_state,
+            profile_scan_analyzed,
+            profile_scan_mark,
+            profile_scan_unmark,
+            profile_scan_list,
+            profile_scan_save,
+            restore_learning_rule_snapshot,
+            grok_profile_posts
         ])
         .run(tauri::generate_context!())
         .expect("error while running Notegami");

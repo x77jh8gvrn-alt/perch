@@ -1,6 +1,6 @@
 [package]
 name = "perch"
-version = "1.4.0"
+version = "1.5.0"
 description = "Local-first, open-source native macOS X Creator Command Center"
 authors = ["Notegami contributors"]
 license = "MIT"
