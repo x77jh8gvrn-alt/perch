@@ -1,19 +1,19 @@
 //! Local perch-cli agent bridge. Reads and writes the same SQLite database as the
-//! Perch GUI, reusing the app's migrations (db) and perch.plan.v1 import (plans).
+//! Notegami GUI, reusing the app's migrations (db) and perch.plan.v1 import (plans).
 
 use crate::{db, ideas, memory, plans, reviews, rhythm, x_fetch};
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 
-pub const HELP: &str = "perch-cli - agent bridge for the Perch macOS app
+pub const HELP: &str = "perch-cli - agent bridge for the Notegami macOS app
 
 USAGE:
   perch-cli [--db <path>] [--json] <command> [args]
 
 GLOBAL OPTIONS:
   --db <path>     Database file (default: ~/Library/Application Support/com.perch.app/perch.db,
-                  or the PERCH_DB_PATH environment variable)
+                  or NOTEGAMI_DB_PATH / PERCH_DB_PATH)
   --json          Print machine-readable JSON
 
 COMMANDS:
@@ -56,7 +56,7 @@ COMMANDS:
                                            Repeat, Fix and Stop can each be given more than once. Running the same
                                            review again adds nothing twice. --focus is next week's focus.
   review add --post <id> --verdict <repeat|fix|stop> [--note N] [--week YYYY-MM-DD]
-                                           Tag one post, by its Perch id or X post id
+                                           Tag one post, by its Notegami id or X post id
   review delete <id>                       Delete a review note or tag
   audit ...                                Alias for review
   memory rules [--status active|emerging|proven|retired] [--polarity avoid|repeat|experiment]
@@ -185,9 +185,12 @@ fn now() -> String {
 
 /// Default database path, matching Tauri's app_data_dir() for identifier com.perch.app.
 pub fn default_db_path() -> PathBuf {
-    if let Ok(p) = std::env::var("PERCH_DB_PATH") {
-        if !p.trim().is_empty() {
-            return PathBuf::from(p);
+    // The new name wins when both are set; the old one keeps working.
+    for var in ["NOTEGAMI_DB_PATH", "PERCH_DB_PATH"] {
+        if let Ok(p) = std::env::var(var) {
+            if !p.trim().is_empty() {
+                return PathBuf::from(p);
+            }
         }
     }
     let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
@@ -535,7 +538,7 @@ fn checklist_cmd(conn: &Connection, sub: &str, mut args: Vec<String>) -> Result<
                 n
             } else if ["originals", "spacing", "replies"].contains(&key.as_str()) {
                 return Err(format!(
-                    "'{key}' is computed by Perch (from published posts and daily metrics) and cannot be checked directly. Log data with: perch-cli metrics log --replies N"
+                    "'{key}' is computed by Notegami (from published posts and daily metrics) and cannot be checked directly. Log data with: perch-cli metrics log --replies N"
                 ));
             } else {
                 return Err(format!("unknown checklist item '{key}'"));
@@ -1196,6 +1199,18 @@ fn help_for(cmd: &str) -> String {
 
 /// Runs one CLI invocation. Returns (stdout, exit_code).
 pub fn run_cli(argv: &[String]) -> (String, i32) {
+    run_cli_as("perch-cli", argv)
+}
+
+/// Same as run_cli, but help and messages name the program as it was started
+/// (notegami-cli, or the older perch-cli, which keeps working).
+pub fn run_cli_as(program: &str, argv: &[String]) -> (String, i32) {
+    let (out, code) = run_cli_named(argv);
+    let name = if program.trim_end_matches(".exe") == "perch-cli" { "perch-cli" } else { "notegami-cli" };
+    (out.replace("perch-cli", name), code)
+}
+
+fn run_cli_named(argv: &[String]) -> (String, i32) {
     let args = match split_args(argv) {
         Ok(a) => a,
         Err(e) => return (format!("error: {e}\n"), 2),

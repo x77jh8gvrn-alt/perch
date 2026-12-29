@@ -29,7 +29,7 @@ export function EvidenceLink({ evidence, posts, label }: { evidence: string; pos
   const url = evidenceUrl(evidence, posts);
   const post = evidencePost(evidence, posts);
   const text = label ?? (post?.body ? quoteLine(post.body, 42) : url ? "Post on X" : "Post #" + evidence);
-  if (!url) return <span className="mem-evidence muted" title="This post has no X link in Perch yet">{text}</span>;
+  if (!url) return <span className="mem-evidence muted" title="This post has no X link in Notegami yet">{text}</span>;
   return (
     <button type="button" className="mem-evidence rh-link" onClick={() => void openExternal(url)} title={(post?.body ? post.body.slice(0, 200) + "\n\n" : "") + url}>
       <span className="truncate">{text}</span> <ExternalLink size={11} />

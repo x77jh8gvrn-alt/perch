@@ -4,7 +4,7 @@ import { ROWS_CHANGED_EVENT, listRows, notify } from "./storage";
 import type { Draft, PublishedPost } from "./types";
 
 /**
- * Slot and audition reminders for the whole app, so they arrive on every tab while Perch is open.
+ * Slot and audition reminders for the whole app, so they arrive on every tab while Notegami is open.
  * What was sent or dismissed is remembered across restarts, so each slot notifies once.
  */
 
@@ -68,7 +68,7 @@ export async function checkReminders(now: number = Date.now()): Promise<void> {
 
   for (const d of fresh) {
     const text = d.body.replace(/\s+/g, " ").trim();
-    await notify("Time to post: your " + clock(new Date(d.planned_at as string).getTime()) + " slot", (text.length > 110 ? text.slice(0, 109) + "…" : text) + "\nOpen Perch to copy it into X.").catch(() => undefined);
+    await notify("Time to post: your " + clock(new Date(d.planned_at as string).getTime()) + " slot", (text.length > 110 ? text.slice(0, 109) + "…" : text) + "\nOpen Notegami to copy it into X.").catch(() => undefined);
   }
   for (let i = 0; i < ended.length; i++) {
     await notify("Audition window closed", "The 2-hour audition window for your post has ended. Check replies and keep engaging.").catch(() => undefined);

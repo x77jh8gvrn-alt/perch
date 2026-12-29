@@ -16,7 +16,7 @@ export interface RewriteAction {
 export const REWRITES: RewriteAction[] = [
   { id: "shorten", label: "Shorten", hint: "Cut it down and keep the point", busy: "Shortening…" },
   { id: "hook", label: "Sharpen hook", hint: "Rewrite only the first line", busy: "Sharpening…" },
-  { id: "personal", label: "More personal", hint: "Write it as your own experience, using only what you already told Perch", busy: "Rewriting…" },
+  { id: "personal", label: "More personal", hint: "Write it as your own experience, using only what you already told Notegami", busy: "Rewriting…" },
   { id: "voice", label: "Match my voice", hint: "Match the posts in your Voice Profile", busy: "Matching…" },
 ];
 

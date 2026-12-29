@@ -175,7 +175,7 @@ describe("update modal, notifications and data safety", () => {
     setUpdaterDeps({ isTauri: () => true, check: async () => fakeUpdate({ version: "0.5.2" }), getVersion: async () => "0.5.1", notify });
     await runUpdateCheck({ quiet: true });
     expect(getUpdaterState().modalOpen).toBe(true);
-    expect(notify).toHaveBeenCalledWith("Perch v0.5.2 is ready", "Open Perch to install the update. All your data is safe.");
+    expect(notify).toHaveBeenCalledWith("Notegami v0.5.2 is ready", "Open Notegami to install the update. All your data is safe.");
     await runUpdateCheck({ quiet: true });
     expect(notify).toHaveBeenCalledTimes(1);
   });

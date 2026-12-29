@@ -1,8 +1,10 @@
-# Perch
+# Notegami
+
+<img src="public/brand/notegami-app-icon.svg" alt="Notegami" width="80" height="80">
 
 Local-first, open-source native macOS X Creator Command Center.
 
-Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Studio → Visuals → Rhythm & Queue → Measure**. Everything is organized around one follower goal, such as 100k followers in 90 days. It is built with Tauri 2, Rust, React 19, TypeScript, and SQLite. There is no backend and no telemetry. Your drafts, metrics, and API keys stay on your machine.
+Notegami runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Studio → Visuals → Rhythm & Queue → Measure**. Notegami was formerly called Perch; updating keeps your existing data, API keys and preferences. Everything is organized around one follower goal, such as 100k followers in 90 days. It is built with Tauri 2, Rust, React 19, TypeScript, and SQLite. There is no backend and no telemetry. Your drafts, metrics, and API keys stay on your machine.
 
 ## Features
 
@@ -23,12 +25,12 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 ### 01 Scout
 - **Run Live Grok X Scout**: Grok Live X Search across your active plan's pillars, saved queries, and watched accounts. Saved queries also run on their own with one click, or open in X search.
 - **Moving-Train Radar**: every post shows views per hour, a live countdown to its 2-hour audition mark, a 0-100 lane-fit score, and why it is worth quoting. Save it to the Idea Bank, or use **Send to Studio** to start your own post from it. You can also quote it.
-- **Add a post you spotted**: paste an X post link and Perch reads the author, text, time, and public counts from X's embed data, with no API key. View counts are not in that data. Type them under **Edit details**, or click **Get views with Grok** if you have an xAI key.
+- **Add a post you spotted**: paste an X post link and Notegami reads the author, text, time, and public counts from X's embed data, with no API key. View counts are not in that data. Type them under **Edit details**, or click **Get views with Grok** if you have an xAI key.
 - **Save style to AI Voice** keeps a spotted post as a style inspiration, separate from your own voice.
-- **Auto-refresh** (off by default) runs Scout every 15 minutes while Perch is open and sends a notification when a post from a watched account or a strong lane climbs fast. Each run uses your xAI key.
+- **Auto-refresh** (off by default) runs Scout every 15 minutes while Notegami is open and sends a notification when a post from a watched account or a strong lane climbs fast. Each run uses your xAI key.
 - **RSS to idea**: RSS and Atom headlines with one-click **Save as idea**, which keeps the headline and the article link.
 - **Idea Bank**: a board (Idea, Drafting, Ready, Posted) with drag and drop, a dense list view, and filters by pillar, source, and text. **Send to Studio** links the idea to a new draft, puts its source link in the first-reply field, and keeps the idea's column in step with the draft.
-- **Quick capture**: press **⌥⇧P** in any app to save a link or a thought. If another app already uses that shortcut, **⌥⇧P** and **⌘⇧P** still work inside Perch.
+- **Quick capture**: press **⌥⇧P** in any app to save a link or a thought. If another app already uses that shortcut, **⌥⇧P** and **⌘⇧P** still work inside Notegami.
 
 ### 02 Studio
 - A guided path: **Seed → Pick 1 of 5 Hooks → Pick 1 of 3 Bodies**, manual or with your own AI key. The bodies are a first-hand story, a tactical list, and a sharp take. The one you pick goes into the composer under your hook, and the AI leaves [brackets] where only you know the detail.
@@ -40,7 +42,7 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 - **Open from Idea Bank** in the Idea & Hook Lab loads an idea's title, notes, and pillar, puts its source link in the first-reply field, and links the draft to the idea.
 - **Templates**: Contrast, Story, List, and Contrarian take. Each opens with a matching hook from your plan's hook bank when there is one.
 - **Rewrite bar**: Shorten, Sharpen hook, More personal, and Match my voice, with your own AI key. Undo and redo bring back any earlier version.
-- **Account Playbook Memory** guides the AI. Hooks, bodies, rewrites, closers, and 1 Idea = 5 Posts all start from the rules your own past posts taught Perch: the ones for every post, plus those for the draft's pillar. The **Memory (N active)** pill lists them and links to Measure.
+- **Account Playbook Memory** guides the AI. Hooks, bodies, rewrites, closers, and 1 Idea = 5 Posts all start from the rules your own past posts taught Notegami: the ones for every post, plus those for the draft's pillar. The **Memory (N active)** pill lists them and links to Measure.
 - **Memory Guard** in Maxim Pre-Flight checks the draft against your past mistakes as you type, without AI: a request to share or repost, a feed cut (280 characters) in the middle of a sentence, or a phrase you banned. Each alert links to the post that taught it. It warns you and never blocks you.
 - Live **Maxim Pre-Flight Scorer**: character count, line-break rhythm, no hashtags, no links in the main post, 4-hour spacing, and opening-hook strength.
 
@@ -54,10 +56,10 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
 ### 04 Rhythm & Queue
 - **Week calendar** with recurring posting slots. Drag a draft onto a slot. A time less than 4 hours from another post shows a warning first, with the next clear slot one click away. Bands above the days show the plan's milestone for that week.
 - **Day view**: today's slots, planned drafts, and published posts on one timeline, with the live audition countdown.
-- **Queue**: every draft with Copy & Open X Composer, Add to next clear slot, and Mark published. Perch never posts for you unless you turn on direct publishing in Settings and confirm each post.
+- **Queue**: every draft with Copy & Open X Composer, Add to next clear slot, and Mark published. Notegami never posts for you unless you turn on direct publishing in Settings and confirm each post.
 - **Status strip**: 4-hour spacing guard, 2-hour audition countdown, daily reply cap (from your plan, default 80), and your streak.
 - **Posting streak and weekly goal**: days in a row that reached the plan's daily original target. Pause it for 1 to 4 weeks without losing it.
-- **Slot reminders**: while Perch is open, one native notification per planned slot, plus a prompt with Copy and Open X Composer on any tab.
+- **Slot reminders**: while Notegami is open, one native notification per planned slot, plus a prompt with Copy and Open X Composer on any tab.
 - **Engage Radar**: replies on your posts during the audition window, fresh posts from larger accounts, and your "Why?" queue. Grok pulls run only when you click. Resolve, save, or turn an item into an idea.
 
 ### 05 Measure
@@ -69,51 +71,53 @@ Perch runs a goal-driven creator pipeline on your Mac: **Plan → Scout → Stud
   - **Split into 5 posts** opens the post in Studio's 1 Idea = 5 Posts, already split into five angles. Edit them, or press Split with AI, then save. All five drafts keep the link to the original.
 - Bar charts by pillar, format, weekday, and hour. Posts published from Studio or Rhythm keep their pillar and format, and both can be edited in the post log.
 - **Best time to post** with the number of posts behind each suggestion (fewer than 10 is called a small sample) and **Add slot to Rhythm**.
-- **Sync with Grok** pulls recent posts, engagement, and follower count through Live X Search. X analytics CSV import and manual entry also work. Posts you published in Perch are updated, not added twice.
-- **Account Playbook Memory**: Perch remembers what your own posts taught you, for good.
+- **Sync with Grok** pulls recent posts, engagement, and follower count through Live X Search. X analytics CSV import and manual entry also work. Posts you published in Notegami are updated, not added twice.
+- **Account Playbook Memory**: Notegami remembers what your own posts taught you, for good.
   - Posts older than 4 hours with less than 0.3× your median views are flagged as flops, and posts at 3× or more as winners. Each has **Analyze with AI** and **Log manually**.
   - **Diagnose any X post URL** reads the post and opens the same post-mortem: audience fit, hook and fold, media and format, call to action and tone, and timing. You can edit everything, and nothing is saved until you save it.
   - A post-mortem proposes up to two rules: **Avoid**, **Repeat**, or **Experiment**, for every post or for one pillar. A rule that repeats an existing one strengthens it. A rule is **emerging** with one post behind it and **proven** with two.
   - Confirm, edit, retire, restore, or delete any rule, or add your own with a Memory Guard trigger. Retired rules stay in the list but no longer guide Studio.
-- **Sunday Batch Review**: Repeat, Fix, and Stop notes, a verdict per post, and a focus for next week that shows on the Plan tab. It shares one table with `perch-cli review` and exports to Markdown.
+- **Sunday Batch Review**: Repeat, Fix, and Stop notes, a verdict per post, and a focus for next week that shows on the Plan tab. It shares one table with `notegami-cli review` and exports to Markdown.
 
 ### Agent Bridge & Live Sync (v0.4.0)
 - SQLite runs in WAL mode with a 5-second busy timeout, so the app and outside tools can use `perch.db` at the same time.
-- Perch watches `PRAGMA data_version` and refreshes plans, milestones, drafts, ideas, Scout items, voice samples, metrics, post-mortems, and playbook rules in the open window when another process writes to the database. Unsaved composer text and focus are kept.
-- **`perch-cli`** is a local command-line agent bridge built from the same Rust core, so migrations and `perch.plan.v1` imports behave exactly like the app:
+- Notegami watches `PRAGMA data_version` and refreshes plans, milestones, drafts, ideas, Scout items, voice samples, metrics, post-mortems, and playbook rules in the open window when another process writes to the database. Unsaved composer text and focus are kept.
+- **`notegami-cli`** is a local command-line agent bridge built from the same Rust core, so migrations and `perch.plan.v1` imports behave exactly like the app:
 
 ```bash
-# Installed app (v0.4.1+ ships perch-cli inside the bundle):
-/Applications/Perch.app/Contents/MacOS/perch-cli status
+# Installed app (v1.3.0+ ships notegami-cli and the compatible perch-cli):
+/Applications/Notegami.app/Contents/MacOS/notegami-cli status
 
 # Or build it from the repo:
-cd src-tauri && cargo build --release --bin perch-cli
-./target/release/perch-cli status
-./target/release/perch-cli plan import ./my-plan.json
-./target/release/perch-cli milestone add "Reach 1k" --target-followers 1000
-./target/release/perch-cli checklist check week
-./target/release/perch-cli draft add --text "Draft from my agent" --pillar Build
-./target/release/perch-cli idea add --title "Oslo vs Bangkok rent" --pillar Contrasts --source-url https://example.com/a
-./target/release/perch-cli idea list --status idea
-./target/release/perch-cli draft add --idea-id idea-1a2b3c --first-reply https://example.com/a --text "Draft from that idea"
-./target/release/perch-cli idea status idea-1a2b3c ready
-./target/release/perch-cli slot add --day mon --time 09:00 --label Morning
-./target/release/perch-cli slot list
-./target/release/perch-cli reply add --text "Reply to @someone: why did that change?"
-./target/release/perch-cli reply list --status open
-./target/release/perch-cli metrics log --followers 1250 --replies 12
-./target/release/perch-cli draft add --text "Shorter version" --format text --parent-post 12
-./target/release/perch-cli review add --repeat "Contrast hooks" --stop "Links in line one" --focus "Two originals a day" --followers 1300
-./target/release/perch-cli review add --post 12 --verdict fix --note "Hook too soft"
-./target/release/perch-cli review list --all
-./target/release/perch-cli memory rules --status active
-./target/release/perch-cli memory add-rule --polarity avoid --rule "Never ask for shares" --trigger share_cta --evidence-url https://x.com/you/status/123
-./target/release/perch-cli memory add-rule --polarity avoid --rule "No sales talk" --trigger keywords --trigger-value "must-have, game changer"
-./target/release/perch-cli memory confirm-rule rule-1a2b3c --evidence-url https://x.com/you/status/456
-./target/release/perch-cli memory retire-rule rule-1a2b3c
-./target/release/perch-cli memory add-postmortem --outcome flop --post-url https://x.com/you/status/123 --summary "Read like a product ad" --next-time "Open on the scene"
-./target/release/perch-cli memory postmortems --outcome flop
+cd src-tauri && cargo build --release --bin notegami-cli
+./target/release/notegami-cli status
+./target/release/notegami-cli plan import ./my-plan.json
+./target/release/notegami-cli milestone add "Reach 1k" --target-followers 1000
+./target/release/notegami-cli checklist check week
+./target/release/notegami-cli draft add --text "Draft from my agent" --pillar Build
+./target/release/notegami-cli idea add --title "Oslo vs Bangkok rent" --pillar Contrasts --source-url https://example.com/a
+./target/release/notegami-cli idea list --status idea
+./target/release/notegami-cli draft add --idea-id idea-1a2b3c --first-reply https://example.com/a --text "Draft from that idea"
+./target/release/notegami-cli idea status idea-1a2b3c ready
+./target/release/notegami-cli slot add --day mon --time 09:00 --label Morning
+./target/release/notegami-cli slot list
+./target/release/notegami-cli reply add --text "Reply to @someone: why did that change?"
+./target/release/notegami-cli reply list --status open
+./target/release/notegami-cli metrics log --followers 1250 --replies 12
+./target/release/notegami-cli draft add --text "Shorter version" --format text --parent-post 12
+./target/release/notegami-cli review add --repeat "Contrast hooks" --stop "Links in line one" --focus "Two originals a day" --followers 1300
+./target/release/notegami-cli review add --post 12 --verdict fix --note "Hook too soft"
+./target/release/notegami-cli review list --all
+./target/release/notegami-cli memory rules --status active
+./target/release/notegami-cli memory add-rule --polarity avoid --rule "Never ask for shares" --trigger share_cta --evidence-url https://x.com/you/status/123
+./target/release/notegami-cli memory add-rule --polarity avoid --rule "No sales talk" --trigger keywords --trigger-value "must-have, game changer"
+./target/release/notegami-cli memory confirm-rule rule-1a2b3c --evidence-url https://x.com/you/status/456
+./target/release/notegami-cli memory retire-rule rule-1a2b3c
+./target/release/notegami-cli memory add-postmortem --outcome flop --post-url https://x.com/you/status/123 --summary "Read like a product ad" --next-time "Open on the scene"
+./target/release/notegami-cli memory postmortems --outcome flop
 ```
+
+The app also includes `/Applications/Notegami.app/Contents/MacOS/perch-cli` as a compatibility alias. If an existing installation updated in place, its bundle may still be named `/Applications/Perch.app`; both CLIs are in that bundle's `Contents/MacOS` folder too.
 
 Add `--json` for machine-readable output, or `--help` to any command to see its options without changing anything. The default database is `~/Library/Application Support/com.perch.app/perch.db`; override it with `--db <path>` or `PERCH_DB_PATH`. **Settings → Agent Bridge & Live Sync** shows the live sync status and the database path.
 
@@ -130,7 +134,7 @@ Add `--json` for machine-readable output, or `--help` to any command to see its 
 - Turn it on in **Settings → Direct X Publishing (Optional)** and add credentials from your own X developer app: OAuth 1.0a keys or an OAuth 2.0 user token. X may charge your developer account for each post.
 - Credentials are stored only in the macOS Keychain, never in SQLite, backups, or browser storage.
 - **Publish directly to X** then appears in Studio and Rhythm. It shows exactly what will be sent and posts only after you confirm. Nothing is posted on a schedule.
-- The first-reply link goes out as a reply, and quote drafts go out as quotes. Perch marks the draft published and saves the X post ID.
+- The first-reply link goes out as a reply, and quote drafts go out as quotes. Notegami marks the draft published and saves the X post ID.
 - Images are not uploaded. For a post with an image, use **Copy & Open X Composer** and add the PNG there.
 
 ## Run on macOS
@@ -149,7 +153,7 @@ Build a release app and DMG:
 pnpm tauri build
 ```
 
-The app and DMG are written to `src-tauri/target/release/bundle/`. For a Universal binary that runs on Apple Silicon and Intel:
+The app and DMG are written to `src-tauri/target/release/bundle/`. For a ready-to-install version, download `Notegami_<ver>_universal.dmg` from [GitHub Releases](https://github.com/x77jh8gvrn-alt/perch/releases) and drag `Notegami.app` into Applications. For a Universal binary that runs on Apple Silicon and Intel:
 
 ```bash
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -164,17 +168,28 @@ pnpm dev
 
 ## Updates
 
-Starting with **v0.3.0**, Perch updates itself in one click:
+Starting with **v0.3.0**, Notegami updates itself in one click:
 
-- Perch checks [GitHub Releases](https://github.com/x77jh8gvrn-alt/perch/releases) (`releases/latest/download/latest.json`) 3 seconds after launch, when the window regains focus (at most every 30 minutes), and every 3 hours.
-- When a newer version exists, Perch sends a native macOS notification and opens a small **Update available** modal with **Update now** and **Not now**, plus a note that all data stays safe. An **Update vX.Y.Z available** button also appears in the sidebar footer.
-- Open **Settings → App updates** (or run **Check for Updates** from the ⌘K command palette) to open the same modal, then click **Update now**. Perch checkpoints its database, downloads the signed update, verifies its signature, installs it, and relaunches.
+- Notegami checks [GitHub Releases](https://github.com/x77jh8gvrn-alt/perch/releases) (`releases/latest/download/latest.json`) 3 seconds after launch, when the window regains focus (at most every 30 minutes), and every 3 hours.
+- When a newer version exists, Notegami sends a native macOS notification and opens a small **Update available** modal with **Update now** and **Not now**, plus a note that all data stays safe. An **Update vX.Y.Z available** button also appears in the sidebar footer.
+- Open **Settings → App updates** (or run **Check for Updates** from the ⌘K command palette) to open the same modal, then click **Update now**. Notegami checkpoints its database, downloads the signed update, verifies its signature, installs it, and relaunches.
 
-Every update bundle is signed with the project's updater key; the matching public key ships inside the app, so a tampered download is rejected. Pushing a `v*` tag builds the universal macOS app in GitHub Actions and publishes a GitHub Release with the `.dmg`, the `.app.tar.gz` updater bundle, its `.sig`, and `latest.json`.
+Every update bundle is signed with the project's updater key; the matching public key ships inside the app, so a tampered download is rejected. Pushing a `v*` tag builds the universal macOS app in GitHub Actions and creates a **draft** GitHub Release. The draft stays private until the build has been notarized and verified.
 
-GitHub Actions cannot Apple-notarize the build, so after the tag build finishes, run `scripts/notarize-and-publish.sh vX.Y.Z` on a Mac with the Developer ID certificate. It signs, notarizes and staples `Perch.app`, rebuilds the notarized `.dmg`, repacks the stapled app as the updater archive, signs that archive with the Tauri updater key (`~/.perch-updater.key`), regenerates `latest.json`, and uploads all four files to the release. In-app updates then install the notarized build.
+To publish a release:
 
-User data never lives inside `Perch.app`: the SQLite database is in `~/Library/Application Support/com.perch.app/`, API keys are in the macOS Keychain (service `com.perch.app`), and UI preferences are in the WebKit data folder for `com.perch.app`. Replacing the bundle during an update leaves all of them untouched, and migrations are additive and idempotent. Before installing an update, Perch checkpoints the SQLite WAL (`prepare_for_update`).
+1. Set the same version in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json`, and run the tests and builds.
+2. Commit and push to `main`, then create and push an annotated tag, for example `git tag -a v1.3.0 -m "Notegami v1.3.0"` and `git push origin v1.3.0`.
+3. Wait for the tagged GitHub Actions build to finish. It creates a draft release with `Notegami_<ver>_universal.dmg`, `Notegami_universal.app.tar.gz`, its `.sig`, and `latest.json`.
+4. On a Mac with the Developer ID certificate, run the standalone notarization script:
+
+```bash
+scripts/notarize-and-publish.sh v1.3.0 --work-dir /tmp/notegami-1.3.0
+```
+
+The script reads the draft release, signs `perch`, `notegami-cli`, `perch-cli` and `Notegami.app` with Developer ID, and notarizes and staples the app and DMG. It repacks the stapled app as the updater archive, signs that archive with the Tauri updater key (`~/.perch-updater.key`), and regenerates `latest.json` with the final public download URLs. It then uploads and verifies all four files, removes stale CI assets, and publishes the release as the latest release. Use `--no-upload` to keep the notarized artifacts locally without changing the draft; see `--help` for credential requirements.
+
+User data never lives inside `Notegami.app`: the SQLite database is in `~/Library/Application Support/com.perch.app/`, API keys are in the macOS Keychain (service `com.perch.app`), and UI preferences are in the WebKit data folder for `com.perch.app`. Replacing the bundle during an update leaves all of them untouched, and migrations are additive and idempotent. Before installing an update, Notegami checkpoints the SQLite WAL (`prepare_for_update`).
 
 > v0.1 and v0.2 builds don't include the updater, so moving from those to v0.3.0 requires installing the v0.3.0 `.dmg` once. After that, updates happen inside the app.
 
@@ -225,3 +240,5 @@ src-tauri/           Rust core
 ## License
 
 [MIT](LICENSE)
+
+The bundled [Inter](https://rsms.me/inter/) font is licensed under the SIL Open Font License 1.1; see [src/assets/fonts/OFL-Inter.txt](src/assets/fonts/OFL-Inter.txt).

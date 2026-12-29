@@ -378,7 +378,7 @@ export function Visuals({ onOpenDraft }: { onOpenDraft: (id: number) => void }) 
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `perch-${doc.template}-${doc.aspect.replace(":", "x")}-${Date.now()}.png`;
+      a.download = `notegami-${doc.template}-${doc.aspect.replace(":", "x")}-${Date.now()}.png`;
       document.body.appendChild(a);
       a.click();
       a.remove();

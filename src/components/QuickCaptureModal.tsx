@@ -64,7 +64,7 @@ export function QuickCaptureModal({ pillars, onClose, onSaved }: { pillars: Pill
         <input className="input" placeholder="Notes (optional)" aria-label="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
         {error && <Notice tone="bad">{error}</Notice>}
         <footer className="qc-foot">
-          <span className="muted">{globalShortcut ? <><span className="kbd">⌥⇧P</span> opens this from any app</> : <><span className="kbd">⌥⇧P</span> opens this in Perch</>}</span>
+          <span className="muted">{globalShortcut ? <><span className="kbd">⌥⇧P</span> opens this from any app</> : <><span className="kbd">⌥⇧P</span> opens this in Notegami</>}</span>
           <button className="btn btn-primary" disabled={!idea || saving} onClick={() => void save()}>
             {saving ? "Saving…" : "Save idea"} <span className="qc-key">⌘↵</span>
           </button>

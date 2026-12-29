@@ -239,7 +239,7 @@ function RadarView({ pillars, savedUrls, onOpenDraft }: { pillars: Pillar[]; sav
 function AutoRefresh() {
   const run = useScoutRun();
   return (
-    <div className="sc-auto" title="Runs Live Grok X Scout every 15 minutes while Perch is open, using your xAI key. You get a notification when a post in your lanes climbs fast.">
+    <div className="sc-auto" title="Runs Live Grok X Scout every 15 minutes while Notegami is open, using your xAI key. You get a notification when a post in your lanes climbs fast.">
       <button type="button" role="switch" aria-checked={run.auto} aria-label="Auto-refresh every 15 minutes" className="switch" onClick={() => setScoutAuto(!run.auto)} />
       <span>Auto-refresh</span>
       <span className="muted tabular-nums">{!run.auto ? "every 15 min" : run.busy ? "running…" : <NextRefresh at={run.nextRunAt} />}</span>

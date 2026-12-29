@@ -146,7 +146,7 @@ pub async fn fetch(url: &str) -> Result<Vec<FeedItem>, String> {
         return Err("feed URL must start with http:// or https://".into());
     }
     let client = reqwest::Client::builder()
-        .user_agent("Perch/0.1 (+https://github.com/x77jh8gvrn-alt/perch)")
+        .user_agent("Notegami/0.1 (+https://github.com/x77jh8gvrn-alt/perch)")
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;

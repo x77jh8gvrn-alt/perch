@@ -304,7 +304,7 @@ async fn get(client: &reqwest::Client, url: &str, query: &[(&str, &str)]) -> Res
 pub async fn fetch(url: &str) -> Result<FetchedPost, String> {
     let post = parse_post_url(url).ok_or("Paste a link to an X post, like https://x.com/name/status/123.")?;
     let client = reqwest::Client::builder()
-        .user_agent(concat!("Perch/", env!("CARGO_PKG_VERSION"), " (+https://github.com/x77jh8gvrn-alt/perch)"))
+        .user_agent(concat!("Notegami/", env!("CARGO_PKG_VERSION"), " (+https://github.com/x77jh8gvrn-alt/perch)"))
         .timeout(std::time::Duration::from_secs(8))
         .build()
         .map_err(|e| e.to_string())?;

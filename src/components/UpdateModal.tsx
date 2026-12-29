@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { BrandIcon } from "./Brand";
 import { ArrowDownCircle, CheckCircle2, ChevronDown, RotateCw, ShieldCheck, X } from "lucide-react";
 import { useUpdaterState } from "../lib/useUpdater";
 import {
@@ -9,7 +10,7 @@ import {
 } from "../lib/updater";
 
 /**
- * Small update prompt shown when a newer Perch release is found (launch, focus,
+ * Small update prompt shown when a newer Notegami release is found (launch, focus,
  * periodic checks, the notification click, or a manual "Check for Updates").
  */
 export function UpdateModal() {
@@ -54,16 +55,16 @@ export function UpdateModal() {
         }}
       >
         <div className="flex items-start gap-3 px-5 pb-3 pt-5">
-          <div
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border"
-            style={{ background: "var(--accent-soft)", borderColor: "var(--accent-border)", color: "var(--accent)" }}
-          >
-            {updater.phase === "installing" ? <RotateCw size={19} className="animate-spin" /> : <ArrowDownCircle size={20} />}
+          <div className="brand-update shrink-0">
+            <BrandIcon size={52} />
+            <span className="brand-update-badge" aria-hidden>
+              {updater.phase === "installing" ? <RotateCw size={11} className="animate-spin" /> : <ArrowDownCircle size={12} />}
+            </span>
           </div>
           <div className="min-w-0 flex-1">
-            <div className="micro mb-1">Perch update</div>
+            <div className="micro mb-1">Notegami update</div>
             <h2 id="perch-update-title" className="text-[16px] font-semibold leading-tight">
-              {updater.phase === "installing" ? "Installing update" : busy ? "Updating Perch" : "Update available"}
+              {updater.phase === "installing" ? "Installing update" : busy ? "Updating Notegami" : "Update available"}
             </h2>
             <div className="mt-2 flex items-center gap-1.5 text-[12px]">
               <span
@@ -117,7 +118,7 @@ export function UpdateModal() {
           {busy && (
             <div className="mb-3">
               <div className="mb-1.5 flex items-center justify-between text-[12px]">
-                <span className="muted">{updater.phase === "installing" ? "Restarting Perch…" : "Downloading…"}</span>
+                <span className="muted">{updater.phase === "installing" ? "Restarting Notegami…" : "Downloading…"}</span>
                 <span className="font-medium tabular-nums">{percent === null ? "" : percent + "%"}</span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full" style={{ background: "var(--panel-2)" }}>

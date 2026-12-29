@@ -92,7 +92,7 @@ export async function publishDraftToX(id: number, options: { firstReply: boolean
     try {
       await publishDraft(id, xId);
     } catch (e) {
-      warnings.push("The post is live, but Perch could not record it: " + message(e) + " Use Mark published on this draft.");
+      warnings.push("The post is live, but Notegami could not record it: " + message(e) + " Use Mark published on this draft.");
     }
     if (!again && options.firstReply && plan.firstReply) {
       try {

@@ -128,7 +128,7 @@ export interface Draft {
   pillar?: string;
   /** Empty means Studio works it out from the draft when it is published. */
   format?: PostFormat | "";
-  /** The published post this draft repeats: its Perch id as text, or its X post id. */
+  /** The published post this draft repeats: its Notegami id as text, or its X post id. */
   parent_post_id?: string | null;
 }
 
@@ -149,7 +149,7 @@ export interface PublishedPost {
   pillar?: string;
   /** Empty when nobody has said which, as with imported posts. */
   format?: PostFormat | "";
-  /** Set on a V2: the original's Perch id as text, or its X post id. */
+  /** Set on a V2: the original's Notegami id as text, or its X post id. */
   parent_post_id?: string | null;
   visual_path?: string | null;
 }
@@ -217,7 +217,7 @@ export interface LearningRule {
   trigger_value: string;
   confidence: RuleConfidence;
   evidence_count: number;
-  /** Links to the posts behind the rule, or their Perch or X ids. */
+  /** Links to the posts behind the rule, or their Notegami or X ids. */
   evidence_post_urls: string[];
   created_at: string;
   updated_at: string;

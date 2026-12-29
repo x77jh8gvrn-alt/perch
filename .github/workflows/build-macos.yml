@@ -1,4 +1,4 @@
-name: Build macOS
+name: Build Notegami for macOS
 
 on:
   push:
@@ -50,19 +50,21 @@ jobs:
       - run: cd src-tauri && cargo test
 
       # Tauri bundles every binary in src-tauri/src/bin into the .app (Contents/MacOS).
-      # For --target universal-apple-darwin it lipos only the main binary, so build the
-      # perch-cli agent bridge for both architectures and lipo it into the universal
-      # output directory before bundling.
-      - name: Build universal perch-cli
+      # For --target universal-apple-darwin it lipos only the main binary, so build both
+      # CLIs (notegami-cli and the compatible perch-cli) for both architectures and lipo
+      # them into the universal output directory before bundling.
+      - name: Build universal Notegami CLIs
         working-directory: src-tauri
         run: |
-          cargo build --release --bin perch-cli --target aarch64-apple-darwin
-          cargo build --release --bin perch-cli --target x86_64-apple-darwin
+          cargo build --release --bin notegami-cli --bin perch-cli --target aarch64-apple-darwin
+          cargo build --release --bin notegami-cli --bin perch-cli --target x86_64-apple-darwin
           mkdir -p target/universal-apple-darwin/release
-          lipo -create -output target/universal-apple-darwin/release/perch-cli \
-            target/aarch64-apple-darwin/release/perch-cli \
-            target/x86_64-apple-darwin/release/perch-cli
-          lipo -info target/universal-apple-darwin/release/perch-cli
+          for bin in notegami-cli perch-cli; do
+            lipo -create -output "target/universal-apple-darwin/release/$bin" \
+              "target/aarch64-apple-darwin/release/$bin" \
+              "target/x86_64-apple-darwin/release/$bin"
+            lipo -info "target/universal-apple-darwin/release/$bin"
+          done
 
       # Regular pushes (main, PRs, manual runs): build + sign updater artifacts, no release.
       - name: Build universal macOS app
@@ -75,9 +77,10 @@ jobs:
         with:
           args: --target universal-apple-darwin
 
-      # Version tag pushes (v*): build, sign, and publish a GitHub Release with
-      # the .dmg, .app.tar.gz, .sig and latest.json used by the in-app updater.
-      - name: Build and publish signed GitHub Release
+      # Version tag pushes (v*): build and upload to a draft GitHub Release.
+      # scripts/notarize-and-publish.sh publishes it only after Apple notarization.
+      - name: Build Notegami and create draft GitHub Release
+        id: release
         if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         uses: tauri-apps/tauri-action@v0
         env:
@@ -86,25 +89,62 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__
-          releaseName: Perch v__VERSION__
+          releaseName: Notegami v__VERSION__
           releaseBody: |
-            Download the `.dmg` below for a fresh install. Existing Perch v0.3.0+ installs can update in-app via Settings → App updates → Check for Updates.
-          releaseDraft: false
+            Download the `.dmg` below for a fresh install. Existing installs v0.3.0+ can update in-app via Settings → App updates → Check for Updates.
+          releaseDraft: true
           prerelease: false
           uploadUpdaterJson: true
           uploadUpdaterSignatures: true
           args: --target universal-apple-darwin
 
+      - name: Verify bundled Notegami binaries are universal
+        run: |
+          app=src-tauri/target/universal-apple-darwin/release/bundle/macos/Notegami.app
+          test -d "$app"
+          for bin in perch notegami-cli perch-cli; do
+            file="$app/Contents/MacOS/$bin"
+            test -x "$file"
+            lipo -info "$file"
+            lipo "$file" -verify_arch arm64 x86_64
+          done
+          bundle_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          test -s "src-tauri/target/universal-apple-darwin/release/bundle/dmg/Notegami_${bundle_version}_universal.dmg"
+          test -s src-tauri/target/universal-apple-darwin/release/bundle/macos/Notegami.app.tar.gz
+
+      # Draft releases are not available through releases/tags/<tag>; read by release ID.
+      - name: Verify draft Notegami release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.release.outputs.releaseId }}
+        run: |
+          test -n "$RELEASE_ID"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > "$RUNNER_TEMP/notegami-release.json"
+          python3 - <<'CHECK'
+          import json, os
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "notegami-release.json")) as f:
+              release = json.load(f)
+          tag = os.environ["GITHUB_REF_NAME"]
+          assert release["draft"] is True, "Release must remain a draft until notarized"
+          assert release["tag_name"] == tag, "Draft release tag does not match"
+          assets = {a["name"] for a in release["assets"] if a["state"] == "uploaded" and a["size"] > 0}
+          required = {
+              "Notegami_" + tag[1:] + "_universal.dmg",
+              "Notegami_universal.app.tar.gz",
+              "Notegami_universal.app.tar.gz.sig",
+              "latest.json",
+          }
+          assert required <= assets, "Missing release assets: " + ", ".join(sorted(required - assets))
+          print("Draft release and assets verified:", tag)
+          '
+          CHECK
+
       - uses: actions/upload-artifact@v4
         with:
-          name: perch-macos-universal
+          name: notegami-macos-universal
           path: |
-            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
-            src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app
-            src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/Notegami_*.dmg
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/Notegami.app
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/Notegami.app.tar.gz
           if-no-files-found: error
-
-      - name: Verify bundled perch-cli is universal
-        run: |
-          lipo -info src-tauri/target/universal-apple-darwin/release/bundle/macos/Perch.app/Contents/MacOS/perch-cli
-          lipo -info src-tauri/target/universal-apple-darwin/release/bundle/macos/Perch.app/Contents/MacOS/perch

@@ -26,6 +26,7 @@ import type { Draft, GrowthPlan } from "./lib/types";
 import { useUpdaterState } from "./lib/useUpdater";
 import { openUpdateModal, runUpdateCheck, startUpdateWatcher, updateBadgeLabel } from "./lib/updater";
 import { UpdateModal } from "./components/UpdateModal";
+import { BrandSidebar } from "./components/Brand";
 
 type View = "plan" | "scout" | "studio" | "visuals" | "rhythm" | "measure";
 
@@ -76,7 +77,7 @@ export default function App() {
     setCaptureOpen(true);
   }, []);
 
-  // ⌥⇧P pressed in any app: the Rust core brings Perch forward and sends this event.
+  // ⌥⇧P pressed in any app: the Rust core brings Notegami forward and sends this event.
   useEffect(() => listenNative(QUICK_CAPTURE_EVENT, openCapture), [openCapture]);
 
   useEffect(() => {
@@ -222,7 +223,7 @@ export default function App() {
       run: async () => {
         try {
           const b = await exportPlanBundle();
-          downloadText("perch-plan.json", JSON.stringify(b, null, 2), "application/json");
+          downloadText("notegami-plan.json", JSON.stringify(b, null, 2), "application/json");
         } catch (e) {
           window.alert(e instanceof Error ? e.message : String(e));
         }
@@ -234,7 +235,7 @@ export default function App() {
       hint: "All tables",
       run: async () => {
         const b = await exportBackup();
-        downloadText("perch-backup.json", JSON.stringify(b, null, 2), "application/json");
+        downloadText("notegami-backup.json", JSON.stringify(b, null, 2), "application/json");
       },
     },
     { id: "settings", label: "Open Settings", hint: "⌘,", run: () => setSettingsOpen(true) },
@@ -256,12 +257,8 @@ export default function App() {
   return (
     <div className="flex h-full">
       <aside className="flex w-[240px] shrink-0 flex-col border-r pt-11" style={{ background: "var(--sidebar)", borderColor: "var(--border)" }} data-tauri-drag-region>
-        <div className="flex items-center gap-2.5 px-4 pb-5 pt-1">
-          <span className="brand-mark" aria-hidden>P</span>
-          <div className="min-w-0">
-            <div className="text-[15px] font-semibold leading-tight tracking-tight">Perch</div>
-            <div className="muted truncate text-[11px]">X Creator Command Center</div>
-          </div>
+        <div className="brand-slot pb-4 pt-0">
+          <BrandSidebar />
         </div>
         <div className="micro px-4 pb-2">Workflow</div>
         <nav className="flex-1 space-y-0.5 px-2.5">
@@ -305,7 +302,7 @@ export default function App() {
           </button>
           <div className="muted flex items-center gap-2 px-2.5 pb-1 pt-2 text-[11px]">
             <span className="status-dot" />
-            {isTauri() ? "Local-first · synced to perch.db" : "Browser preview · localStorage"}
+            {isTauri() ? "Local-first · synced" : "Browser preview · localStorage"}
           </div>
         </div>
       </aside>

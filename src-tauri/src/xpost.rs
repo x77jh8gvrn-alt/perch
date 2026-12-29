@@ -141,7 +141,7 @@ pub fn authorization(auth: &Auth) -> String {
     }
 }
 
-/// Reads X's answer. The id is what Perch records on the published post.
+/// Reads X's answer. The id is what Notegami records on the published post.
 pub fn parse_response(status: u16, body: &str) -> Result<Posted, String> {
     let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     if (200..300).contains(&status) {

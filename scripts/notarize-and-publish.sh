@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
 #
-# notarize-and-publish.sh — turn a CI-built Perch release into a notarized one,
-# including the in-app updater archive, and upload it back to the GitHub Release.
+# notarize-and-publish.sh — turn a draft CI-built Notegami release into a notarized one,
+# including the in-app updater archive, and publish it as the latest GitHub Release.
 #
-# GitHub Actions builds Perch but cannot Apple-notarize it, so the .dmg and the
-# updater archive (Perch_universal.app.tar.gz) it publishes are only ad-hoc signed.
+# GitHub Actions builds Notegami but cannot Apple-notarize it, so it creates a draft
+# release. The .dmg and updater archive (Notegami_universal.app.tar.gz) are only ad-hoc signed.
 # Run this on the release Mac after the tag build finishes:
 #
-#   scripts/notarize-and-publish.sh v0.5.1
+#   scripts/notarize-and-publish.sh v1.3.0
 #
 # What it does:
-#   1. Downloads Perch_<ver>_universal.dmg from the GitHub Release and extracts Perch.app.
-#   2. Signs perch-cli, perch and the bundle with Developer ID + hardened runtime.
-#   3. Notarizes and staples Perch.app, verifies with spctl.
-#   4. Builds, signs, notarizes and staples Perch_<ver>_universal.dmg.
-#   5. Packs the stapled Perch.app into Perch_universal.app.tar.gz and signs it with
-#      the Tauri updater key (~/.perch-updater.key) -> Perch_universal.app.tar.gz.sig.
-#   6. Writes latest.json (same platform keys as earlier releases).
-#   7. Uploads the dmg, tar.gz, .sig and latest.json to the release with --clobber.
+#   1. Finds the draft GitHub Release, downloads Notegami_<ver>_universal.dmg and extracts Notegami.app.
+#   2. Signs perch, notegami-cli, perch-cli and the bundle with Developer ID + hardened runtime.
+#   3. Notarizes and staples Notegami.app, verifies with spctl.
+#   4. Builds, signs, notarizes and staples Notegami_<ver>_universal.dmg.
+#   5. Packs the stapled Notegami.app into Notegami_universal.app.tar.gz and signs it with
+#      the Tauri updater key (~/.perch-updater.key) -> Notegami_universal.app.tar.gz.sig.
+#   6. Writes latest.json with the final public download URLs.
+#   7. Uploads the dmg, tar.gz, .sig and latest.json to the draft release.
+#   8. Verifies the uploaded assets, removes stale CI-named assets, and publishes the release.
 #
 # Credentials (never stored in this repo):
 #   Apple:   APPLE_ID, APPLE_PASSWORD (app-specific), APPLE_TEAM_ID from the environment,
@@ -47,7 +48,7 @@ while [[ $# -gt 0 ]]; do
     --no-upload) UPLOAD=0; shift ;;
     --work-dir) WORK="$2"; shift 2 ;;
     --notes) NOTES="$2"; shift 2 ;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
     v*) TAG="$1"; shift ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -112,46 +113,103 @@ WORK="$(cd "$WORK" && pwd)"
 log "Working in $WORK"
 cd "$WORK"
 
-DMG="Perch_${VERSION}_universal.dmg"
-TAR="Perch_universal.app.tar.gz"
+DMG="Notegami_${VERSION}_universal.dmg"
+TAR="Notegami_universal.app.tar.gz"
 
-log "Checking release $TAG on $REPO"
-gh release view "$TAG" -R "$REPO" --json tagName >/dev/null || die "Release $TAG not found on $REPO"
+# ---- draft release API -------------------------------------------------------
+# The releases/tags/<tag> endpoint only finds published releases. List releases
+# to include drafts, then use the release ID and asset IDs for every operation.
+fetch_release() {
+  gh api "repos/$REPO/releases/$RELEASE_ID" > "$WORK/.release.json" \
+    || die "Could not read release $TAG on $REPO"
+  gh api --paginate "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" --jq '.[]' > "$WORK/.assets.ndjson" \
+    || die "Could not list assets for release $TAG"
+}
+
+asset_id() {
+  ASSET_NAME="$1" python3 - <<'PY'
+import json, os
+with open(".assets.ndjson", encoding="utf-8") as f:
+    for line in f:
+        if line.strip():
+            asset = json.loads(line)
+            if asset["name"] == os.environ["ASSET_NAME"]:
+                print(asset["id"])
+                break
+PY
+}
+
+download_asset() {
+  local name="$1" dest="$2" id
+  id="$(asset_id "$name")"
+  [[ -n "$id" ]] || die "Asset $name not found in release $TAG"
+  rm -f "$dest"
+  gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$id" > "$dest" \
+    || die "Could not download $name from release $TAG"
+  [[ -s "$dest" ]] || die "Downloaded asset $name is empty"
+}
+
+require_draft() {
+  TAG="$TAG" python3 - <<'PY'
+import json, os, sys
+with open(".release.json", encoding="utf-8") as f:
+    release = json.load(f)
+if release.get("tag_name") != os.environ["TAG"]:
+    sys.exit("error: release tag does not match " + os.environ["TAG"])
+if release.get("draft") is not True:
+    sys.exit("error: release " + os.environ["TAG"] + " is already published; expected a draft release")
+PY
+}
+
+log "Checking draft release $TAG on $REPO"
+gh api --paginate "repos/$REPO/releases?per_page=100" --jq '.[]' > "$WORK/.releases.ndjson" \
+  || die "Could not list releases on $REPO"
+TAG="$TAG" python3 - > "$WORK/.release-id" <<'PY'
+import json, os, sys
+with open(".releases.ndjson", encoding="utf-8") as f:
+    matches = [r for r in (json.loads(line) for line in f if line.strip())
+               if r.get("tag_name") == os.environ["TAG"]]
+if len(matches) != 1:
+    sys.exit("error: expected one release for %s, found %d (check GitHub login and permissions)" % (os.environ["TAG"], len(matches)))
+print(matches[0]["id"])
+PY
+RELEASE_ID="$(cat "$WORK/.release-id")" || die "Release $TAG not found on $REPO"
+fetch_release
+require_draft
 
 log "Downloading $DMG"
-rm -f "$DMG"
-gh release download "$TAG" -R "$REPO" -p "$DMG" --clobber
+download_asset "$DMG" "$WORK/$DMG"
 
-log "Extracting Perch.app"
+log "Extracting Notegami.app"
 MNT="$WORK/mnt"
 mkdir -p "$MNT"
 hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG" >/dev/null
 trap 'hdiutil detach "$MNT" -quiet >/dev/null 2>&1 || true' EXIT
-rm -rf "$WORK/Perch.app"
-ditto "$MNT/Perch.app" "$WORK/Perch.app"
+rm -rf "$WORK/Notegami.app"
+ditto "$MNT/Notegami.app" "$WORK/Notegami.app"
 hdiutil detach "$MNT" -quiet
 trap - EXIT
-APP="$WORK/Perch.app"
+APP="$WORK/Notegami.app"
 
 BUNDLE_VERSION="$(defaults read "$APP/Contents/Info.plist" CFBundleShortVersionString)"
 [[ "$BUNDLE_VERSION" == "$VERSION" ]] || die "Downloaded app is version $BUNDLE_VERSION, expected $VERSION"
-for bin in perch perch-cli; do
+for bin in perch notegami-cli perch-cli; do
   [[ -f "$APP/Contents/MacOS/$bin" ]] || die "Missing Contents/MacOS/$bin in bundle"
 done
 
 # ---- sign + notarize the app -------------------------------------------------
-log "Signing Perch.app with $IDENTITY"
+log "Signing Notegami.app with $IDENTITY"
 xattr -cr "$APP" || true
-for bin in perch-cli perch; do
+for bin in notegami-cli perch-cli perch; do
   codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/MacOS/$bin"
 done
 codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 
-log "Notarizing Perch.app"
-rm -f "$WORK/Perch-notarize.zip"
-ditto -c -k --keepParent "$APP" "$WORK/Perch-notarize.zip"
-notarize "$WORK/Perch-notarize.zip"
+log "Notarizing Notegami.app"
+rm -f "$WORK/Notegami-notarize.zip"
+ditto -c -k --keepParent "$APP" "$WORK/Notegami-notarize.zip"
+notarize "$WORK/Notegami-notarize.zip"
 xcrun stapler staple "$APP"
 xcrun stapler validate "$APP"
 spctl -a -vvv --type execute "$APP"
@@ -161,10 +219,10 @@ log "Building $DMG"
 STAGE="$WORK/dmg-stage"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
-ditto "$APP" "$STAGE/Perch.app"
+ditto "$APP" "$STAGE/Notegami.app"
 ln -s /Applications "$STAGE/Applications"
 rm -f "$WORK/$DMG"
-hdiutil create -volname "Perch" -srcfolder "$STAGE" -ov -format UDZO "$WORK/$DMG" >/dev/null
+hdiutil create -volname "Notegami" -srcfolder "$STAGE" -ov -format UDZO "$WORK/$DMG" >/dev/null
 codesign --force --timestamp --sign "$IDENTITY" "$WORK/$DMG"
 
 log "Notarizing $DMG"
@@ -176,7 +234,7 @@ spctl -a -vvv --type open --context context:primary-signature "$WORK/$DMG"
 # ---- updater archive from the stapled app ------------------------------------
 log "Packaging notarized updater archive"
 rm -f "$WORK/$TAR" "$WORK/$TAR.sig"
-COPYFILE_DISABLE=1 tar -czf "$WORK/$TAR" Perch.app
+COPYFILE_DISABLE=1 tar -czf "$WORK/$TAR" Notegami.app
 
 log "Signing updater archive with Tauri key"
 TAURI_BIN=""
@@ -191,14 +249,20 @@ fi
 # ---- latest.json -------------------------------------------------------------
 log "Writing latest.json"
 if [[ -z "$NOTES" ]]; then
-  NOTES="$(gh release view "$TAG" -R "$REPO" --json body -q .body || true)"
+  fetch_release
+  python3 - > "$WORK/.release-notes" <<'PY'
+import json
+with open('.release.json', encoding='utf-8') as f:
+    print(json.load(f).get('body') or '')
+PY
+  NOTES="$(cat "$WORK/.release-notes")"
 fi
 VERSION="$VERSION" TAG="$TAG" REPO="$REPO" NOTES="$NOTES" python3 - <<'PY'
 import datetime, json, os
 version, tag, repo, notes = os.environ["VERSION"], os.environ["TAG"], os.environ["REPO"], os.environ["NOTES"].strip()
-with open("Perch_universal.app.tar.gz.sig", encoding="utf-8") as f:
+with open("Notegami_universal.app.tar.gz.sig", encoding="utf-8") as f:
     signature = f.read().strip()
-url = f"https://github.com/{repo}/releases/download/{tag}/Perch_universal.app.tar.gz"
+url = f"https://github.com/{repo}/releases/download/{tag}/Notegami_universal.app.tar.gz"
 entry = {"signature": signature, "url": url}
 manifest = {
     "version": version,
@@ -220,16 +284,114 @@ PY
 VERIFY="$WORK/verify"
 rm -rf "$VERIFY" && mkdir -p "$VERIFY"
 tar -xzf "$WORK/$TAR" -C "$VERIFY"
-xcrun stapler validate "$VERIFY/Perch.app"
-spctl -a -vvv --type execute "$VERIFY/Perch.app"
+xcrun stapler validate "$VERIFY/Notegami.app"
+spctl -a -vvv --type execute "$VERIFY/Notegami.app"
+
+log "Verifying latest.json"
+VERSION="$VERSION" TAG="$TAG" REPO="$REPO" python3 - <<'PY'
+import json, os, sys
+with open("latest.json", encoding="utf-8") as f:
+    manifest = json.load(f)
+with open("Notegami_universal.app.tar.gz.sig", encoding="utf-8") as f:
+    signature = f.read().strip()
+url = "https://github.com/%s/releases/download/%s/Notegami_universal.app.tar.gz" % (os.environ["REPO"], os.environ["TAG"])
+platforms = manifest.get("platforms", {})
+expected = {"darwin-aarch64", "darwin-x86_64", "darwin-aarch64-app", "darwin-x86_64-app"}
+if (manifest.get("version") != os.environ["VERSION"] or set(platforms) != expected
+        or not signature
+        or any(p.get("url") != url or p.get("signature") != signature for p in platforms.values())):
+    sys.exit("error: latest.json does not match the notarized updater archive")
+PY
+
+verify_uploaded_assets() {
+  local name
+  fetch_release
+  for name in "$DMG" "$TAR" "$TAR.sig" latest.json; do
+    [[ -s "$WORK/$name" ]] || die "Missing local artifact: $name"
+    download_asset "$name" "$WORK/.uploaded-check"
+    cmp -s "$WORK/$name" "$WORK/.uploaded-check" || die "Uploaded asset differs from local file: $name"
+    ASSET_NAME="$name" python3 - <<'PY'
+import json, os, sys
+with open(".assets.ndjson", encoding="utf-8") as f:
+    assets = [json.loads(line) for line in f if line.strip()]
+name = os.environ["ASSET_NAME"]
+matches = [a for a in assets if a["name"] == name]
+if len(matches) != 1 or matches[0].get("state") != "uploaded" or matches[0].get("size") != os.path.getsize(name):
+    sys.exit(1)
+PY
+  done
+  rm -f "$WORK/.uploaded-check"
+}
 
 if [[ "$UPLOAD" == "1" ]]; then
-  log "Uploading to release $TAG"
-  gh release upload "$TAG" -R "$REPO" "$WORK/$DMG" "$WORK/$TAR" "$WORK/$TAR.sig" "$WORK/latest.json" --clobber
-  gh release view "$TAG" -R "$REPO" --json assets -q '.assets[] | "\(.name)\t\(.updatedAt)"'
+  log "Uploading to draft release $TAG"
+  fetch_release
+  require_draft
+  for name in "$DMG" "$TAR" "$TAR.sig" latest.json; do
+    old_id="$(asset_id "$name")"
+    if [[ -n "$old_id" ]]; then
+      gh api --method DELETE "repos/$REPO/releases/assets/$old_id"
+    fi
+    gh api --method POST \
+      -H "Content-Type: application/octet-stream" \
+      --input "$WORK/$name" \
+      "https://uploads.github.com/repos/$REPO/releases/$RELEASE_ID/assets?name=$name" >/dev/null \
+      || die "Could not upload $name; release remains a draft"
+  done
+
+  log "Verifying uploaded assets"
+  verify_uploaded_assets
+
+  log "Removing stale CI assets"
+  DMG="$DMG" TAR="$TAR" python3 - > "$WORK/.stale-assets" <<'PY'
+import json, os
+keep = {os.environ["DMG"], os.environ["TAR"], os.environ["TAR"] + ".sig", "latest.json"}
+with open(".assets.ndjson", encoding="utf-8") as f:
+    for line in f:
+        if not line.strip():
+            continue
+        asset = json.loads(line)
+        name = asset["name"]
+        if name in keep:
+            continue
+        if (name.lower().startswith(("notegami", "perch"))
+                and name.endswith((".dmg", ".app.tar.gz", ".app.zip", ".sig"))):
+            print("%s\t%s" % (asset["id"], name))
+PY
+  STALE="$(cat "$WORK/.stale-assets")"
+  if [[ -n "$STALE" ]]; then
+    while IFS=$'\t' read -r stale_id stale_name; do
+      [[ -n "$stale_id" ]] || continue
+      echo "Removing $stale_name"
+      gh api --method DELETE "repos/$REPO/releases/assets/$stale_id"
+    done < "$WORK/.stale-assets"
+  fi
+
+  # Read back the final state and refuse to publish anything unexpected.
+  fetch_release
+  require_draft
+  DMG="$DMG" TAR="$TAR" python3 - <<'PY'
+import json, os, sys
+with open(".assets.ndjson", encoding="utf-8") as f:
+    assets = [json.loads(line) for line in f if line.strip()]
+keep = [os.environ["DMG"], os.environ["TAR"], os.environ["TAR"] + ".sig", "latest.json"]
+by_name = {a["name"]: a for a in assets}
+for name in keep:
+    a = by_name.get(name)
+    if not a or a.get("state") != "uploaded" or a.get("size") != os.path.getsize(name):
+        sys.exit("error: final release asset verification failed: " + name)
+for a in assets:
+    name = a["name"]
+    print("%s\t%s" % (name, a.get("updated_at", "")))
+    if name not in keep and name.lower().startswith(("notegami", "perch")) and name.endswith((".dmg", ".app.tar.gz", ".app.zip", ".sig")):
+        sys.exit("error: stale release asset remains: " + name)
+PY
+
+  log "Publishing $TAG as the latest release"
+  gh release edit "$TAG" -R "$REPO" --draft=false --latest
+  log "Done: Notegami $VERSION notarized, signed and published."
 else
   log "Skipping upload (--no-upload). Artifacts:"
   ls -la "$WORK/$DMG" "$WORK/$TAR" "$WORK/$TAR.sig" "$WORK/latest.json"
+  log "Done: Notegami $VERSION notarized and updater archive signed."
 fi
-
-log "Done: Perch $VERSION notarized and updater archive signed."

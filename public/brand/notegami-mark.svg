@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="Notegami mark">
+  <title>Notegami - mark</title>
+  <defs>
+    <linearGradient id="ng-mark-body" x1="10" y1="12" x2="56" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8B8DFF"/>
+      <stop offset="0.48" stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="ng-mark-wing" x1="22" y1="22" x2="40" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#EEF2FF"/>
+      <stop offset="1" stop-color="#7DD3FC"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(0.000 0.000) scale(2.00000)">
+  <g transform="translate(32 32.4) scale(1.12) translate(-33.6 -32)">
+    <path d="M13.2 40.2 L20.4 36.2 L28.2 20.4 L37.6 17.2 C41.8 15.8 46.2 17.6 47.8 21.2 L56.2 24.0 L48.4 26.8 C49.4 31.2 47.0 36.2 42.6 38.8 L39.4 40.2 Z" fill="url(#ng-mark-body)"/>
+    <path d="M23.4 37.6 L30.2 23.6 L39.6 27.4 L33.4 37.6 Z" fill="url(#ng-mark-wing)"/>
+    <circle cx="43.2" cy="21.6" r="1.55" fill="#0B0E1A"/>
+    <rect x="12" y="44.6" width="40" height="3.6" rx="1.8" fill="#F0F9FF"/>
+  </g>
+  </g>
+</svg>

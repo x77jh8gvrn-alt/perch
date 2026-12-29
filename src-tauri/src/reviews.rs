@@ -50,7 +50,7 @@ pub fn add_notes(conn: &Connection, week: &str, notes: &[(String, String)]) -> R
     Ok(changed)
 }
 
-/// Finds a post by its Perch id or by its X post id.
+/// Finds a post by its Notegami id or by its X post id.
 pub fn find_post(conn: &Connection, key: &str) -> Result<Value, String> {
     let key = key.trim().trim_start_matches('#');
     db::list(conn, "published_posts")?

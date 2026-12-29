@@ -35,7 +35,7 @@ export function resolvePosts(posts: PublishedPost[], drafts: Draft[]): Published
   });
 }
 
-/** The original of a V2, by Perch id or X post id. */
+/** The original of a V2, by Notegami id or X post id. */
 export function findParent<T extends Pick<PublishedPost, "id" | "x_post_id">>(ref: string | null | undefined, posts: T[]): T | null {
   if (!ref) return null;
   return posts.find((p) => String(p.id) === ref) ?? posts.find((p) => p.x_post_id === ref) ?? null;
@@ -51,7 +51,7 @@ const flat = (text: string) => text.replace(/https?:\/\/t\.co\/\w+/g, "").replac
 const DAY = 86_400_000;
 
 /**
- * The logged post an imported or synced one belongs to. A post marked published in Perch has no X id yet,
+ * The logged post an imported or synced one belongs to. A post marked published in Notegami has no X id yet,
  * so it is matched by its text and date. Without this a sync would add a second row and leave the pillar,
  * format and V2 link on the row without numbers.
  */

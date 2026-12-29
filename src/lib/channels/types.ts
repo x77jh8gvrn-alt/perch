@@ -1,7 +1,7 @@
 import type { PreflightOptions, PreflightResult } from "../scorer";
 
 /**
- * What a publishing channel has to provide. Perch ships one adapter (X) and shows no
+ * What a publishing channel has to provide. Notegami ships one adapter (X) and shows no
  * channel switcher. Modules should read channel rules from an adapter, not hard-code them.
  */
 export interface ChannelLimits {
@@ -23,7 +23,7 @@ export interface ChannelAdapter {
   /** Hours after posting in which early engagement decides reach. */
   auditionHours: number;
   countChars(text: string): number;
-  /** Link that opens the channel's composer prefilled. Perch never posts by itself. */
+  /** Link that opens the channel's composer prefilled. Notegami never posts by itself. */
   composerUrl(text: string, options?: ComposerOptions): string;
   searchUrl(query: string): string;
   preflight(text: string, options?: PreflightOptions): PreflightResult;

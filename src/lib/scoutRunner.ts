@@ -104,7 +104,7 @@ export async function runScout(opts: { query?: string; lane?: string | null; aut
     const message = added || updated ? "Added " + added + " post" + (added === 1 ? "" : "s") + (updated ? " and refreshed views on " + updated : "") + "." : "No new posts this time.";
     setState({ result, message });
 
-    // Someone looking at Perch sees the results already.
+    // Someone looking at Notegami sees the results already.
     if (opts.auto || !document.hasFocus()) {
       const alerted = new Set(load<string[]>(KEY_ALERTED, []));
       const rows = (await listRows<ScoutItem>("scout_items")).filter((r) => r.source === "train");

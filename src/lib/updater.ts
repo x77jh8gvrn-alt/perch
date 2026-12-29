@@ -5,7 +5,7 @@
 import { isTauri } from "./storage";
 
 /** Fallback version shown in the browser preview, kept in sync with package.json. */
-export const APP_VERSION = "1.2.0";
+export const APP_VERSION = "1.3.0";
 
 export const RELEASES_URL = "https://github.com/x77jh8gvrn-alt/perch/releases";
 
@@ -347,8 +347,8 @@ function clock(): number {
 
 export function updateNotificationText(version: string): { title: string; body: string } {
   return {
-    title: `Perch v${normalizeVersion(version)} is ready`,
-    body: "Open Perch to install the update. All your data is safe.",
+    title: `Notegami v${normalizeVersion(version)} is ready`,
+    body: "Open Notegami to install the update. All your data is safe.",
   };
 }
 

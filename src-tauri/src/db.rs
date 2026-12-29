@@ -470,7 +470,7 @@ mod tests {
         assert_eq!(list(&conn, "drafts").unwrap().len(), 1);
         crate::memory::upsert_rule(&conn, &obj(json!({ "polarity": "avoid", "rule": "kept" }))).unwrap();
         init(&conn).unwrap();
-        assert_eq!(crate::memory::list_rules(&conn).unwrap().len(), 1, "opening Perch again keeps the playbook");
+        assert_eq!(crate::memory::list_rules(&conn).unwrap().len(), 1, "opening Notegami again keeps the playbook");
         for (table, column, definition) in ADDED_COLUMNS {
             assert!(has_column(&conn, table, column).unwrap(), "{table}.{column}");
             assert!(!add_column_if_missing(&conn, table, column, definition).unwrap(), "{table}.{column} is added once");

@@ -74,7 +74,7 @@ export function XPublishSettings() {
         />
       </div>
       <p className="muted mt-1 text-[12px]">
-        Off by default. Perch never posts unless you turn this on, click <strong>Publish directly to X</strong> on a draft, and confirm. Nothing is posted on a schedule. Copy &amp; Open X Composer works without it.
+        Off by default. Notegami never posts unless you turn this on, click <strong>Publish directly to X</strong> on a draft, and confirm. Nothing is posted on a schedule. Copy &amp; Open X Composer works without it.
       </p>
       {x.enabled && (
         <div className="mt-3">

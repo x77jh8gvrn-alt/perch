@@ -41,7 +41,7 @@ export function SundayReview({ posts, reviews, median, links }: { posts: Publish
       <SectionHead icon={<ClipboardCheck size={14} />} title="Sunday Batch Review" note={dayLabel(week) + " to " + dayLabel(dayFrom(week, 6))}>
         <button className="icon-btn" onClick={() => setPicked(shiftWeek(week, -1))} aria-label="Previous week"><ChevronLeft size={15} /></button>
         <button className="icon-btn" disabled={week >= current} onClick={() => setPicked(shiftWeek(week, 1))} aria-label="Next week"><ChevronRight size={15} /></button>
-        <button className="studio-mini-btn" onClick={() => downloadText("perch-review-" + week + ".md", buildReviewMarkdown(week, view.posts, reviews.rows, median), "text/markdown")}><Download size={12} /> Export Markdown</button>
+        <button className="studio-mini-btn" onClick={() => downloadText("notegami-review-" + week + ".md", buildReviewMarkdown(week, view.posts, reviews.rows, median), "text/markdown")}><Download size={12} /> Export Markdown</button>
       </SectionHead>
 
       <div className="ms-verdicts" key={week}>

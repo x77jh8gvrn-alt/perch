@@ -49,7 +49,7 @@ export function samePost(a: string | null | undefined, b: string | null | undefi
 
 type PostIds = Pick<PublishedPost, "id" | "x_post_id">;
 
-/** What a rule stores as evidence for a logged post: its X link, or its Perch id while it has none. */
+/** What a rule stores as evidence for a logged post: its X link, or its Notegami id while it has none. */
 export function postRef(p: PostIds, handle?: string | null): string {
   const name = handle?.replace(/^@/, "").trim();
   return p.x_post_id ? "https://x.com/" + (name || "i") + "/status/" + p.x_post_id : String(p.id);
@@ -61,14 +61,14 @@ export function evidencePost<T extends PostIds>(ref: string, posts: T[]): T | nu
   return posts.find((p) => p.x_post_id === key) ?? posts.find((p) => String(p.id) === key) ?? null;
 }
 
-/** A link that can be opened, or null for a post that is only known by its Perch id. */
+/** A link that can be opened, or null for a post that is only known by its Notegami id. */
 export function evidenceUrl(ref: string, posts: PostIds[]): string | null {
   const x = parseXPostUrl(ref);
   if (x) return "https://x.com/" + (x.handle ?? "i") + "/status/" + x.id;
   if (/^https?:\/\//i.test(ref.trim())) return ref.trim();
   const post = evidencePost(ref, posts);
   if (post?.x_post_id) return postRef(post);
-  // X post ids are far longer than Perch's own.
+  // X post ids are far longer than Notegami's own.
   return /^\d{15,}$/.test(ref.trim()) ? "https://x.com/i/status/" + ref.trim() : null;
 }
 

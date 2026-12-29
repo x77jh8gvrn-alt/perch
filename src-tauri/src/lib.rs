@@ -413,7 +413,7 @@ fn quick_capture_shortcut_active(state: State<'_, QuickCaptureShortcut>) -> bool
     state.0.load(Ordering::Relaxed)
 }
 
-/// Registers Option+Shift+P system-wide. Pressing it brings Perch forward and opens Quick capture.
+/// Registers Option+Shift+P system-wide. Pressing it brings Notegami forward and opens Quick capture.
 /// The caller treats an error as "not available": the in-app shortcut keeps working.
 #[cfg(desktop)]
 fn register_quick_capture_shortcut(app: &tauri::AppHandle) -> Result<(), String> {
@@ -489,7 +489,7 @@ pub fn run() {
             let conn = db::open(&dir.join("perch.db")).map_err(std::io::Error::other)?;
             app.manage(Db(Mutex::new(conn)));
             spawn_db_watcher(app.handle().clone(), dir.join("perch.db"));
-            // Another app may own the shortcut, or the session may not allow one. Perch still starts.
+            // Another app may own the shortcut, or the session may not allow one. Notegami still starts.
             let shortcut_active = match register_quick_capture_shortcut(app.handle()) {
                 Ok(()) => true,
                 Err(e) => {
@@ -560,5 +560,5 @@ pub fn run() {
             quick_capture_shortcut_active
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Perch");
+        .expect("error while running Notegami");
 }

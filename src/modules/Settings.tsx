@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { BrandLockup } from "../components/Brand";
 import { Copy, Download, KeyRound, RefreshCw, RotateCw, Trash2, X } from "lucide-react";
 import { useUpdaterState } from "../lib/useUpdater";
 import { DATA_SAFETY_TEXT, formatUpdateStatus, openUpdateModal, RELEASES_URL, runUpdateCheck } from "../lib/updater";
@@ -82,7 +83,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const backup = async () => {
     try {
       const data = await exportBackup();
-      downloadText("perch-backup-" + new Date().toISOString().slice(0, 10) + ".json", JSON.stringify(data, null, 2), "application/json");
+      downloadText("notegami-backup-" + new Date().toISOString().slice(0, 10) + ".json", JSON.stringify(data, null, 2), "application/json");
     } catch (e) {
       setMsg({ tone: "bad", text: errorMessage(e) });
     }
@@ -135,8 +136,9 @@ export function Settings({ onClose }: { onClose: () => void }) {
 
         <div className="mt-4 border-t pt-4" style={{ borderColor: "var(--border)" }}>
           <span className="label">App updates</span>
+          <div className="brand-about"><BrandLockup height={52} /></div>
           <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
-            <span className="font-medium">Perch v{updater.currentVersion}</span>
+            <span className="font-medium">Notegami v{updater.currentVersion}</span>
             <span className="muted">·</span>
             <span className={updater.phase === "available" ? "font-medium" : "muted"} style={updater.phase === "available" ? { color: "var(--accent)" } : undefined}>
               {formatUpdateStatus(updater)}
@@ -163,7 +165,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
           <p className="muted mt-1 text-[12px]">
             Updates are downloaded from signed{" "}
             <a href={RELEASES_URL} target="_blank" rel="noreferrer" style={{ color: "var(--accent)" }}>GitHub Releases</a>{" "}
-            and verified before installing. Perch checks shortly after launch, when you return to the window, and every few hours.{" "}{DATA_SAFETY_TEXT}
+            and verified before installing. Notegami checks shortly after launch, when you return to the window, and every few hours.{" "}{DATA_SAFETY_TEXT}
           </p>
         </div>
 
@@ -185,7 +187,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
                 ·{" "}
                 {lastExternalChange
                   ? "Last external change at " + lastExternalChange.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
-                  : "Views refresh automatically when perch.db changes"}
+                  : "Views refresh automatically when the local database changes"}
               </span>
             )}
           </div>
@@ -194,15 +196,15 @@ export function Settings({ onClose }: { onClose: () => void }) {
             <button className="btn" disabled={!dbPath} onClick={() => void copyDbPath()}><Copy size={14} /> {copiedPath ? "Copied" : "Copy Path"}</button>
           </div>
           <p className="muted mb-1 text-[12px]">
-            The <code>perch-cli</code> command-line tool lets an AI agent or script read and update your plan, milestones, checklist, drafts, and metrics in this same database. Changes show up in the open app within about 2 seconds.
+            The <code>notegami-cli</code> command-line tool lets an AI agent or script read and update your plan, milestones, checklist, drafts, and metrics in this same database. Changes show up in the open app within about 2 seconds.
           </p>
-          <pre className="overflow-x-auto rounded-lg border p-2 text-[11px] leading-5" style={{ borderColor: "var(--border)" }}>{`/Applications/Perch.app/Contents/MacOS/perch-cli status
-perch-cli plan import ./my-plan.json
-perch-cli draft add --text "Draft from my agent" --pillar Build
-perch-cli checklist check week
-perch-cli metrics log --followers 1250 --replies 12`}</pre>
+          <pre className="overflow-x-auto rounded-lg border p-2 text-[11px] leading-5" style={{ borderColor: "var(--border)" }}>{`/Applications/Notegami.app/Contents/MacOS/notegami-cli status
+notegami-cli plan import ./my-plan.json
+notegami-cli draft add --text "Draft from my agent" --pillar Build
+notegami-cli checklist check week
+notegami-cli metrics log --followers 1250 --replies 12`}</pre>
           <p className="muted mt-1 text-[12px]">
-            It ships inside the app at <code>/Applications/Perch.app/Contents/MacOS/perch-cli</code>, or build it from the repo with <code>cargo build --release --bin perch-cli</code> (in <code>src-tauri</code>). Add <code>--json</code> for machine-readable output, or <code>--db &lt;path&gt;</code> to use another database. Run <code>perch-cli help</code> for every command.
+            It ships inside the app at <code>/Applications/Notegami.app/Contents/MacOS/notegami-cli</code>, or build it from the repo with <code>cargo build --release --bin notegami-cli</code> (in <code>src-tauri</code>). The older name <code>perch-cli</code> sits beside it and still works, also for an install that updated in place and is still called <code>Perch.app</code>. Add <code>--json</code> for machine-readable output, or <code>--db &lt;path&gt;</code> to use another database. Run <code>notegami-cli help</code> for every command.
           </p>
         </div>
       </div>

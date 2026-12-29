@@ -1,0 +1,186 @@
+/* ==========================================================================
+   Notegami v1.3 brand refresh, from the Notegami brand pack.
+   Palette: #6366F1 electric indigo, #38BDF8 crisp cyan, #0B0D14 obsidian, #F8FAFC paper white.
+   Bird gradient: #8B8DFF -> #6366F1 -> #38BDF8. The icon tile adds a glass rim highlight
+   and a soft glow from the top. Layouts, spacing and density are unchanged.
+   ========================================================================== */
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./assets/fonts/inter-var.woff2") format("woff2");
+}
+
+:root {
+  --bg: #f8fafc;
+  --panel: #ffffff;
+  --panel-2: #f1f5f9;
+  --elevated: #ffffff;
+  --sidebar: #f1f5f9;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --hairline: rgba(99, 102, 241, 0.16);
+  --text: #0b0d14;
+  --muted: #5b6475;
+  --faint: #8a93a6;
+  --accent: #5b5ee6;
+  --accent-2: #6366f1;
+  --accent-soft: rgba(99, 102, 241, 0.09);
+  --accent-border: rgba(99, 102, 241, 0.36);
+  --accent-glow: rgba(99, 102, 241, 0.3);
+  --stage: #eef2f7;
+  --stage-dot: rgba(30, 41, 59, 0.13);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 1px 2px rgba(15, 23, 42, 0.05);
+
+  --ng-bird: linear-gradient(135deg, #8b8dff 0%, #6366f1 48%, #38bdf8 100%);
+  --ng-bird-hover: linear-gradient(135deg, #9a9cff 0%, #7073f4 48%, #55c8fa 100%);
+  --ng-rim: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.35) 40%, rgba(255, 255, 255, 0) 100%);
+  --ng-top-glow: radial-gradient(120% 70% at 50% -10%, rgba(139, 141, 255, 0.16), rgba(56, 189, 248, 0.05) 45%, transparent 72%);
+  --ng-facet: rgba(99, 102, 241, 0.07);
+}
+
+.dark {
+  --bg: #0b0d14;
+  --panel: #11141f;
+  --panel-2: #161a29;
+  --elevated: #191d2e;
+  --sidebar: #0b0d14;
+  --border: #232840;
+  --border-strong: #2f3554;
+  --hairline: rgba(139, 141, 255, 0.16);
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --faint: #64748b;
+  --accent: #8b8dff;
+  --accent-2: #818cf8;
+  --accent-soft: rgba(129, 140, 248, 0.14);
+  --accent-border: rgba(139, 141, 255, 0.4);
+  --accent-glow: rgba(99, 102, 241, 0.5);
+  --stage: #080a10;
+  --stage-dot: rgba(148, 163, 184, 0.13);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px rgba(0, 0, 0, 0.28);
+
+  --ng-rim: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04) 38%, rgba(255, 255, 255, 0) 100%);
+  --ng-top-glow: radial-gradient(120% 70% at 50% -10%, rgba(99, 102, 241, 0.2), rgba(56, 189, 248, 0.05) 45%, transparent 72%);
+  --ng-facet: rgba(139, 141, 255, 0.06);
+}
+
+body {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  font-feature-settings: "cv11", "ss01";
+  background-color: var(--bg);
+  background-image: var(--ng-top-glow);
+  background-repeat: no-repeat;
+  background-size: 100% 520px;
+}
+
+/* Brand lockup and icon: dark artwork in dark mode, light artwork in light mode. */
+.brand-lockup,
+.brand-icon { display: inline-flex; position: relative; flex-shrink: 0; }
+.brand-lockup img,
+.brand-icon img { display: block; width: 100%; height: 100%; }
+.brand-lockup-dark { display: none !important; }
+.dark .brand-lockup-dark { display: block !important; }
+.dark .brand-lockup-light { display: none !important; }
+.brand-slot { display: flex; justify-content: flex-start; padding-left: 20px; padding-right: 20px; }
+.brand-slot .brand-sidebar { display: flex; width: 185px; max-width: 100%; aspect-ratio: 370 / 96; }
+
+.brand-welcome { margin: -6px 0 6px -8px; }
+.brand-about { margin: -4px 0 6px -8px; }
+.brand-update { position: relative; width: 52px; height: 52px; }
+.brand-update-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  color: #fff;
+  background: var(--ng-bird);
+  box-shadow: 0 0 0 2px var(--elevated), 0 0 10px -2px var(--accent-glow);
+}
+
+/* Glass rim highlight and soft top glow, like the icon tile. */
+.panel {
+  position: relative;
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--accent) 3.5%, transparent), transparent 90px);
+}
+.panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--ng-rim);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+aside[data-tauri-drag-region] {
+  background-image: radial-gradient(140% 38% at 30% 0%, rgba(139, 141, 255, 0.14), transparent 70%);
+  background-repeat: no-repeat;
+}
+
+/* Primary actions: the bird gradient, with a glass top edge. */
+.btn-primary,
+.studio-ai-btn {
+  background: var(--ng-bird);
+  border-color: rgba(99, 102, 241, 0.55);
+  color: #fff;
+  box-shadow: 0 0 0 1px rgba(139, 141, 255, 0.35), 0 6px 18px -6px var(--accent-glow), 0 1px 0 rgba(255, 255, 255, 0.32) inset;
+  text-shadow: 0 1px 1px rgba(11, 13, 20, 0.18);
+}
+.btn-primary:hover,
+.studio-ai-btn:hover {
+  background: var(--ng-bird-hover);
+  border-color: rgba(99, 102, 241, 0.75);
+  filter: none;
+  box-shadow: 0 0 0 1px rgba(139, 141, 255, 0.5), 0 8px 22px -6px var(--accent-glow), 0 1px 0 rgba(255, 255, 255, 0.38) inset;
+}
+.plan-start-btn.btn-primary { box-shadow: 0 0 0 1px rgba(139, 141, 255, 0.35), 0 0 20px -5px var(--accent-glow), 0 1px 0 rgba(255, 255, 255, 0.32) inset; }
+
+/* Active states carry the same gradient as a thin facet on the left edge. */
+.nav-item-active,
+.nav-item-active:hover {
+  position: relative;
+  background: linear-gradient(90deg, rgba(139, 141, 255, 0.2), rgba(99, 102, 241, 0.12) 55%, rgba(56, 189, 248, 0.08));
+  border-color: var(--accent-border);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+}
+.nav-item-active::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: linear-gradient(180deg, #8b8dff, #6366f1 50%, #38bdf8);
+  box-shadow: 0 0 8px var(--accent-glow);
+}
+
+.lab-step-current .lab-step-n,
+.studio-hook-selected .studio-hook-num {
+  background: var(--ng-bird);
+}
+
+/* A few faceted geometric accents, kept quiet. */
+.micro::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  vertical-align: 1px;
+  background: var(--ng-bird);
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  opacity: 0.85;
+}

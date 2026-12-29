@@ -1,6 +1,6 @@
 //! Posting slots, the reply radar and streak pauses. Shared by the Tauri commands and perch-cli.
 //!
-//! Weekdays are 0 = Monday to 6 = Sunday everywhere in Perch. Slot times are local wall-clock times.
+//! Weekdays are 0 = Monday to 6 = Sunday everywhere in Notegami. Slot times are local wall-clock times.
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Map, Value};

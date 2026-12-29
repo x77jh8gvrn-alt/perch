@@ -2,7 +2,7 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Perch design language: obsidian-indigo.
+/* Notegami design language: obsidian-indigo.
    Light mode is a warm, editorial off-white; dark mode is the deep obsidian canvas from the mockups. */
 :root {
   --bg: #f6f5f1;

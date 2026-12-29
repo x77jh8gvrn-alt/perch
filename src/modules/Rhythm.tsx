@@ -618,7 +618,7 @@ function Queue({ board }: { board: Board }) {
             </button>
           ))}
         </div>
-        <span className="muted text-[12px] rh-push">{actions.direct ? "Perch posts only when you press Publish directly to X and confirm." : "Perch never posts for you. Post on X, then mark it published."}</span>
+        <span className="muted text-[12px] rh-push">{actions.direct ? "Notegami posts only when you press Publish directly to X and confirm." : "Notegami never posts for you. Post on X, then mark it published."}</span>
       </header>
       {list.length === 0 ? (
         <Empty>No drafts in this view.</Empty>

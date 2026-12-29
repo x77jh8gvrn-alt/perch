@@ -21,6 +21,7 @@ import {
   Upload,
 } from "lucide-react";
 import { Card, Empty, Notice, errorMessage, fmtNum } from "../components/ui";
+import { BrandLockup } from "../components/Brand";
 import { StreakChip, StreakDots } from "../components/StreakChip";
 import { useIdeas, useNow, usePostingSlots, useRows, useStreakPauses } from "../lib/hooks";
 import { topIdea } from "../lib/ideas";
@@ -110,8 +111,9 @@ export function Plan({ onStartPost, onOpenStudio, onOpenDraft, onOpenRhythm }: P
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
       {!plan ? (
         <Card title="Start with your growth goal">
+          <div className="brand-welcome"><BrandLockup height={64} /></div>
           <p className="muted mb-3 text-[13px]">
-            Perch is built around one goal: your follower target. Create a plan (or let Grok audit your X account and draft one), or import a plan JSON.
+            Notegami is built around one goal: your follower target. Create a plan (or let Grok audit your X account and draft one), or import a plan JSON.
           </p>
           <div className="flex flex-wrap gap-2">
             <button className="btn btn-primary" onClick={() => { setEditing(null); setBuilderOpen(true); }}>
@@ -893,7 +895,7 @@ function ImportExport({ plan, onDone }: { plan: GrowthPlan | null; onDone: (text
   const exportJson = async () => {
     try {
       const bundle = await exportPlanBundle(plan?.id);
-      downloadText(`perch-plan-${(plan?.handle || "plan").toLowerCase()}.json`, JSON.stringify(bundle, null, 2), "application/json");
+      downloadText(`notegami-plan-${(plan?.handle || "plan").toLowerCase()}.json`, JSON.stringify(bundle, null, 2), "application/json");
     } catch (e) {
       onDone(errorMessage(e), "bad");
     }

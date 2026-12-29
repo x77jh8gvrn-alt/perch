@@ -1015,7 +1015,7 @@ export function Studio({ onOpenVisuals, onOpenRhythm, onOpenMemory }: { onOpenVi
               {status !== "published" && (
                 <div className="studio-ship">
                   <span className="muted">
-                    {placeholders(body).length > 0 ? "Fill in the [brackets] before you post." : direct.ready ? "Nothing is posted until you confirm." : "Perch never posts for you."}
+                    {placeholders(body).length > 0 ? "Fill in the [brackets] before you post." : direct.ready ? "Nothing is posted until you confirm." : "Notegami never posts for you."}
                   </span>
                   <button className="studio-mini-btn" disabled={!body.trim()} onClick={() => void markPublished()} title="Use this after you posted it on X"><Check size={12} /> Mark published</button>
                   {direct.ready && (

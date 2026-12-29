@@ -146,7 +146,7 @@ export function AddPost({ items, pillars, save, onSend }: Props) {
         {f.url && <button className="icon-btn" onClick={clear} aria-label="Clear" title="Clear"><X size={13} /></button>}
       </div>
       {!ref && f.url.trim() !== "" && <p className="spot-hint">That is not a link to an X post. It looks like x.com/name/status/123.</p>}
-      {f.url === "" && !note && <p className="spot-hint">Perch reads the text, author, time and public counts on its own. No API key needed.</p>}
+      {f.url === "" && !note && <p className="spot-hint">Notegami reads the text, author, time and public counts on its own. No API key needed.</p>}
 
       {showPreview && (
         <article className="spot-card" aria-busy={loading} aria-label="Post preview">
