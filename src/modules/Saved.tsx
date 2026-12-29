@@ -123,21 +123,37 @@ function SavedCard({
   const [confirmPlaceholder, setConfirmPlaceholder] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Text typed but not yet written to storage (autosave waits 350 ms).
+  const pendingEdit = useRef<string | null>(null);
+  const itemId = useRef(item.id);
+  itemId.current = item.id;
+
+  // Sync external updates (e.g., after Regenerate), but never overwrite an edit that is still pending.
   useEffect(() => {
+    if (pendingEdit.current !== null) return;
     setBody(item.draft_body);
+    setConfirmPlaceholder(false);
   }, [item.draft_body]);
 
+  // Leaving the screen (or the card changing status) must not lose a pending edit.
   useEffect(() => {
     return () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
+      if (pendingEdit.current !== null) {
+        const text = pendingEdit.current;
+        pendingEdit.current = null;
+        void upsertTodayFeed({ id: itemId.current, draft_body: text });
+      }
     };
   }, []);
 
   const handleEdit = (next: string) => {
     setBody(next);
+    pendingEdit.current = next;
     setConfirmPlaceholder(false);
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
+      pendingEdit.current = null;
       void upsertTodayFeed({ id: item.id, draft_body: next });
     }, 350);
   };
@@ -160,6 +176,11 @@ function SavedCard({
     } catch {
       /* ignore clipboard fallback */
     }
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    pendingEdit.current = null;
     await upsertTodayFeed({ id: item.id, draft_body: body, status: "copied" });
     setCopiedFlash(true);
     setTimeout(() => setCopiedFlash(false), 1600);

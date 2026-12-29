@@ -8,7 +8,15 @@ Notegami runs a goal-driven creator pipeline on your Mac: **Plan → Scout → S
 
 ## Features
 
-### 00 Plan (home)
+### Today and Saved (v1.4.0)
+- **Today** is the home screen. **Find new posts** uses Grok Live X Search to spot posts taking off in the last day in your pillars and watched accounts, then writes about five ready-to-post drafts that borrow each viral post's structure in your voice, guided by your background and saved playbook rules.
+- Each discovered post is checked against X's public embed endpoints before it reaches the feed. Posts X reports as missing are dropped, and the real post text replaces the model's copy. When X cannot be reached, a post is kept only if X Search cited it.
+- Every card shows your draft next to the viral post that inspired it, with its views and engagement. Edit inline, then **Copy**, **Regenerate**, **Save**, or **Skip**, or open the draft in Studio. Drafts that copy the source's phrasing are rewritten once automatically, and unfilled `[placeholders]` ask for confirmation before copying.
+- Paste any X post link to draft from that post.
+- **Saved** keeps drafts you saved or copied, so you can copy them again later.
+- The sidebar shows **Today**, **Saved**, and **Results**. Plan, Scout, Studio, Visuals, and Rhythm & Queue stay under **More**.
+
+### 00 Plan
 - Goal dashboard: Day X of N, follower progress from current to target, required vs. actual daily net pace, the linear target for today, and Today's Plan checklist (originals vs. daily target, 4-hour spacing, reply cap, this week's milestone).
 - **Streak and weekly goal** beside `Day X of N`. Each of today's originals links to its Rhythm slot or its Studio draft.
 - **Start Post X of Y** opens the top idea in your Idea Bank as the seed in Studio, or Scout when the bank is empty.

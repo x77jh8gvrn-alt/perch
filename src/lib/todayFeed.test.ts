@@ -193,6 +193,14 @@ describe("response parsing, similarity check, and placeholders", () => {
     expect(isTooSimilar(original, source)).toBe(false);
   });
 
+  it("does not reject an original draft that only shares topic words with the source", () => {
+    const source = "Cubans fled communism and built businesses in Miami.";
+    const draft = "In Miami, Cuban businesses were built by people who fled communism.";
+    const report = measureSimilarity(draft, source);
+    expect(report.jaccard).toBeGreaterThanOrEqual(0.5);
+    expect(report.tooSimilar).toBe(false);
+  });
+
   it("retries automatically when first generation is too similar", async () => {
     const source = makeSource({
       text: "Most founders spend six months picking a logo instead of talking to ten real customers who will pay them.",

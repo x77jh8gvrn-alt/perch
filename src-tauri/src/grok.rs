@@ -714,6 +714,123 @@ pub fn parse_viral_discover(text: &str, own_handle: &str) -> Result<Vec<ViralPos
     Ok(out)
 }
 
+/// What X's public embed endpoints said about a discovered post.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PostCheck {
+    /// The post exists and is public. Carries the real text and author.
+    Found(crate::x_fetch::FetchedPost),
+    /// X says the post is deleted, private, or does not exist.
+    Missing,
+    /// X could not be reached or answered with an error, so nothing is known.
+    Unknown,
+}
+
+fn status_ids_in(urls: &[String]) -> std::collections::HashSet<String> {
+    urls.iter().filter_map(|u| crate::x_fetch::parse_post_url(u).map(|r| r.id)).collect()
+}
+
+/// Decides which discovered posts may reach the feed, and replaces model text with the real post text.
+///
+/// A post stays only if X's embed endpoints confirmed it, or (when those endpoints could not answer)
+/// if X Search cited that exact status URL. Posts X says are missing are always dropped.
+pub fn apply_post_checks(posts: Vec<ViralPost>, checks: Vec<PostCheck>, citations: &[String], own_handle: &str) -> Vec<ViralPost> {
+    let cited = status_ids_in(citations);
+    let own = clean_handle(own_handle);
+    let mut out = Vec::new();
+    for (mut post, check) in posts.into_iter().zip(checks) {
+        let id = crate::x_fetch::parse_post_url(&post.url).map(|r| r.id).unwrap_or_default();
+        match check {
+            PostCheck::Found(f) => {
+                if let Some(h) = f.handle.as_deref().map(clean_handle).filter(|h| !h.is_empty()) {
+                    if !own.is_empty() && h.eq_ignore_ascii_case(&own) {
+                        continue;
+                    }
+                    if !h.eq_ignore_ascii_case(&post.handle) {
+                        post.handle = h.clone();
+                        post.url = crate::x_fetch::PostRef { handle: Some(h), id: id.clone() }.url();
+                    }
+                }
+                if !f.author_name.trim().is_empty() {
+                    post.author = f.author_name.trim().to_string();
+                }
+                let real = f.text.trim();
+                if !real.is_empty() {
+                    // Long posts are cut in embeds; keep the model's fuller copy only if it starts with the real text.
+                    let claimed = post.text.trim();
+                    let prefix: String = real.trim_end_matches('…').trim_end().chars().take(60).collect();
+                    let keep_claimed = f.truncated && !prefix.is_empty() && claimed.starts_with(prefix.as_str());
+                    if !keep_claimed {
+                        post.text = real.to_string();
+                    }
+                }
+                if f.posted_at.is_some() {
+                    post.posted_at = f.posted_at.clone();
+                }
+                if f.likes.is_some() {
+                    post.likes = f.likes;
+                }
+                if f.replies.is_some() {
+                    post.replies = f.replies;
+                }
+                if f.reposts.is_some() {
+                    post.reposts = f.reposts;
+                }
+                out.push(post);
+            }
+            PostCheck::Missing => {}
+            PostCheck::Unknown => {
+                if !id.is_empty() && cited.contains(&id) {
+                    out.push(post);
+                }
+            }
+        }
+    }
+    out
+}
+
+async fn verify_viral_posts(posts: Vec<ViralPost>, citations: &[String], own_handle: &str) -> Vec<ViralPost> {
+    let checks = futures_checks(&posts).await;
+    apply_post_checks(posts, checks, citations, own_handle)
+}
+
+/// Checks every discovered post against X's public embed endpoints, a few at a time.
+async fn futures_checks(posts: &[ViralPost]) -> Vec<PostCheck> {
+    let mut checks = Vec::with_capacity(posts.len());
+    for chunk in posts.chunks(5) {
+        let results = futures_util_join(chunk.iter().map(|p| async move {
+            match crate::x_fetch::fetch(&p.url).await {
+                Ok(f) if f.source == "syndication" || f.source == "oembed" => PostCheck::Found(f),
+                Ok(f) if f.note.as_deref().is_some_and(|n| n.contains("deleted or not public")) => PostCheck::Missing,
+                Ok(_) => PostCheck::Unknown,
+                Err(_) => PostCheck::Unknown,
+            }
+        }))
+        .await;
+        checks.extend(results);
+    }
+    checks
+}
+
+async fn futures_util_join<F: std::future::Future>(fs: impl Iterator<Item = F>) -> Vec<F::Output> {
+    // Small dependency-free join: polls the futures together.
+    let mut pending: Vec<std::pin::Pin<Box<F>>> = fs.map(Box::pin).collect();
+    let mut done: Vec<Option<F::Output>> = pending.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut all = true;
+        for (i, f) in pending.iter_mut().enumerate() {
+            if done[i].is_none() {
+                match f.as_mut().poll(cx) {
+                    std::task::Poll::Ready(v) => done[i] = Some(v),
+                    std::task::Poll::Pending => all = false,
+                }
+            }
+        }
+        if all { std::task::Poll::Ready(()) } else { std::task::Poll::Pending }
+    })
+    .await;
+    done.into_iter().map(|d| d.expect("joined")).collect()
+}
+
 pub async fn viral_discover(key: &str, input: ViralDiscoverInput) -> Result<ViralDiscoverResult, String> {
     let hours = input.hours_back.unwrap_or(24).clamp(1, 24 * 7);
     let from = day(-((hours + 23) / 24));
@@ -754,9 +871,11 @@ pub async fn viral_discover(key: &str, input: ViralDiscoverInput) -> Result<Vira
     let resp = call(key, &body).await?;
     let text = extract_output_text(&resp)?;
     let posts = parse_viral_discover(&text, &own)?;
+    let citations = extract_citations(&resp);
+    let posts = verify_viral_posts(posts, &citations, &own).await;
     Ok(ViralDiscoverResult {
         posts,
-        citations: extract_citations(&resp),
+        citations,
         model,
         x_posts_fetched: resp["usage"]["server_side_tool_usage_details"]["x_posts_fetched"].as_i64(),
     })
@@ -875,6 +994,41 @@ mod tests {
         assert_eq!(posts[0].likes, Some(14_000));
         assert_eq!(posts[0].replies, None);
         assert_eq!(posts[0].reposts, Some(2_100));
+    }
+
+    #[test]
+    fn verified_posts_use_real_text_and_unverified_ones_need_a_citation() {
+        let mk = |handle: &str, id: &str, text: &str| ViralPost {
+            author: "Claimed".into(),
+            handle: handle.into(),
+            url: format!("https://x.com/{handle}/status/{id}"),
+            text: text.into(),
+            likes: Some(5),
+            ..Default::default()
+        };
+        let posts = vec![
+            mk("jane", "1900000000000000021", "Invented text"),
+            mk("bob", "1900000000000000022", "Hallucinated post"),
+            mk("kim", "1900000000000000023", "Cited post"),
+            mk("lee", "1900000000000000024", "Uncited and unreachable"),
+        ];
+        let found = crate::x_fetch::FetchedPost {
+            id: "1900000000000000021".into(),
+            handle: Some("jane".into()),
+            author_name: "Jane Real".into(),
+            text: "Real text from X".into(),
+            likes: Some(900),
+            source: "syndication".into(),
+            ..Default::default()
+        };
+        let checks = vec![PostCheck::Found(found), PostCheck::Missing, PostCheck::Unknown, PostCheck::Unknown];
+        let citations = vec!["https://x.com/kim/status/1900000000000000023".to_string()];
+        let out = apply_post_checks(posts, checks, &citations, "");
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].text, "Real text from X");
+        assert_eq!(out[0].author, "Jane Real");
+        assert_eq!(out[0].likes, Some(900));
+        assert_eq!(out[1].handle, "kim");
     }
 
     #[test]

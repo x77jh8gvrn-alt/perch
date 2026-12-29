@@ -303,8 +303,10 @@ export function measureSimilarity(draft: string, source: string): SimilarityRepo
   if (trigramOverlap >= 0.3) {
     return { jaccard, trigramOverlap, longestRun, tooSimilar: true, reason: "Draft phrasing is too close to the source post." };
   }
-  if (jaccard >= 0.5) {
-    return { jaccard, trigramOverlap, longestRun, tooSimilar: true, reason: "Draft shares too much vocabulary with the source post." };
+  // Shared topic words alone (high content-word Jaccard) are fine: a draft on the same subject
+  // is not a copy unless it also reuses the source's phrasing.
+  if (jaccard >= 0.6 && trigramOverlap >= 0.15) {
+    return { jaccard, trigramOverlap, longestRun, tooSimilar: true, reason: "Draft shares too much wording with the source post." };
   }
   return { jaccard, trigramOverlap, longestRun, tooSimilar: false, reason: null };
 }
