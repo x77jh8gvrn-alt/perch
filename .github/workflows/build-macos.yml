@@ -137,7 +137,6 @@ jobs:
           }
           assert required <= assets, "Missing release assets: " + ", ".join(sorted(required - assets))
           print("Draft release and assets verified:", tag)
-          '
           CHECK
 
       - uses: actions/upload-artifact@v4
