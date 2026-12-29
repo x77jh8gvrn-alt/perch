@@ -1,5 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { BarChart3, CalendarClock, Command as CommandIcon, Image, Moon, Radar, Settings as SettingsIcon, Sun, PenLine, Target, ArrowDownCircle } from "lucide-react";
+import {
+  ArrowDownCircle,
+  BarChart3,
+  Bookmark,
+  CalendarClock,
+  ChevronDown,
+  ChevronRight,
+  Command as CommandIcon,
+  Image,
+  Moon,
+  PenLine,
+  Radar,
+  Settings as SettingsIcon,
+  Sparkles,
+  Sun,
+  Target,
+} from "lucide-react";
+import { Today } from "./modules/Today";
+import { Saved } from "./modules/Saved";
 import { Plan } from "./modules/Plan";
 import { CommandPalette, type Command } from "./modules/CommandPalette";
 import { Scout, type ScoutTab } from "./modules/Scout";
@@ -12,7 +30,7 @@ import { Settings } from "./modules/Settings";
 import { downloadText, exportBackup, isTauri, listIdeas, listRows, listenNative } from "./lib/storage";
 import { ideaSeedText, openIdeaDraft, topIdea } from "./lib/ideas";
 import { activePlan, exportPlanBundle, planPillars } from "./lib/plans";
-import { useLocalSetting, useRows } from "./lib/hooks";
+import { useLocalSetting, useRows, useTodayFeed } from "./lib/hooks";
 import { runScout, startScoutAutoRefresh } from "./lib/scoutRunner";
 import { QUICK_CAPTURE_EVENT, isQuickCaptureKey } from "./lib/quickCapture";
 import { QuickCaptureModal } from "./components/QuickCaptureModal";
@@ -28,21 +46,29 @@ import { openUpdateModal, runUpdateCheck, startUpdateWatcher, updateBadgeLabel }
 import { UpdateModal } from "./components/UpdateModal";
 import { BrandSidebar } from "./components/Brand";
 
-type View = "plan" | "scout" | "studio" | "visuals" | "rhythm" | "measure";
+type View = "today" | "saved" | "measure" | "plan" | "scout" | "studio" | "visuals" | "rhythm";
 
 export const PLAN_IMPORT_EVENT = "perch:open-plan-import";
 
-const NAV: { id: View; label: string; step: string; icon: typeof Radar }[] = [
+const PRIMARY_NAV: { id: View; label: string; icon: typeof Sparkles }[] = [
+  { id: "today", label: "Today", icon: Sparkles },
+  { id: "saved", label: "Saved", icon: Bookmark },
+  { id: "measure", label: "Results", icon: BarChart3 },
+];
+
+const MORE_NAV: { id: View; label: string; step: string; icon: typeof Radar }[] = [
   { id: "plan", label: "Plan", step: "00", icon: Target },
   { id: "scout", label: "Scout", step: "01", icon: Radar },
   { id: "studio", label: "Studio", step: "02", icon: PenLine },
   { id: "visuals", label: "Visuals", step: "03", icon: Image },
   { id: "rhythm", label: "Rhythm & Queue", step: "04", icon: CalendarClock },
-  { id: "measure", label: "Measure", step: "05", icon: BarChart3 },
 ];
 
+const MORE_IDS = new Set<View>(MORE_NAV.map((n) => n.id));
+
 export default function App() {
-  const [view, setView] = useState<View>("plan");
+  const [view, setView] = useState<View>("today");
+  const [moreOpen, setMoreOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [scoutTab, setScoutTab] = useState<ScoutTab>("radar");
@@ -52,13 +78,22 @@ export default function App() {
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captured, setCaptured] = useState<string | null>(null);
   const plans = useRows<GrowthPlan>("growth_plans");
+  const todayFeed = useTodayFeed();
   const pillars = useMemo(() => planPillars(activePlan(plans.rows)), [plans.rows]);
+  const savedCount = useMemo(
+    () => todayFeed.rows.filter((i) => i.status === "saved" || i.status === "copied").length,
+    [todayFeed.rows],
+  );
   const [theme, setTheme] = useLocalSetting<"light" | "dark" | "system">("theme", "system");
   const updater = useUpdaterState();
   const updateBadge = updateBadgeLabel(updater);
 
+  const navigate = useCallback((next: View) => {
+    setView(next);
+    if (MORE_IDS.has(next)) setMoreOpen(true);
+  }, []);
+
   // Automatic update checks: 3s after launch, on window focus (max every 30 min), every 3 hours.
-  // A found update sends a native notification and opens the small update modal.
   useEffect(() => startUpdateWatcher(), []);
 
   // Scout's 15-minute refresh runs here, so it keeps going on every tab. Off until switched on in Scout.
@@ -88,22 +123,22 @@ export default function App() {
 
   const openScout = (tab: ScoutTab) => {
     setScoutTab(tab);
-    setView("scout");
+    navigate("scout");
   };
 
   const openStudio = (seed: StudioSeed) => {
     setStudioSeed(seed);
-    setView("studio");
+    navigate("studio");
   };
 
   const openRhythm = (focus: RhythmFocus) => {
     setRhythmTab(focus.tab);
     setRhythmFocus(focus);
-    setView("rhythm");
+    navigate("rhythm");
   };
 
   const openMeasureSection = (label: string) => {
-    setView("measure");
+    navigate("measure");
     // Measure draws the section once its posts are loaded.
     let tries = 0;
     const find = () => {
@@ -120,7 +155,7 @@ export default function App() {
 
   const openDraft = (id: number, seed?: { context?: string; label?: string }) => {
     setStudioSeed(seed ?? null, id);
-    setView("studio");
+    navigate("studio");
   };
 
   /** Plan's Start Post: the top Idea Bank item goes to Studio as the seed. With an empty bank, Scout is the place to find one. */
@@ -159,17 +194,29 @@ export default function App() {
         setPaletteOpen((o) => !o);
         return;
       }
-      const idx = ["1", "2", "3", "4", "5", "6"].indexOf(e.key);
+      const idx = ["1", "2", "3"].indexOf(e.key);
       if (idx >= 0) {
         e.preventDefault();
-        setView(NAV[idx].id);
+        navigate(PRIMARY_NAV[idx].id);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openCapture]);
+  }, [openCapture, navigate]);
 
   const commands: Command[] = [
+    ...PRIMARY_NAV.map((n, i) => ({
+      id: "go-" + n.id,
+      label: "Go to " + n.label,
+      hint: "⌘" + (i + 1),
+      run: () => navigate(n.id),
+    })),
+    ...MORE_NAV.map((n) => ({
+      id: "go-" + n.id,
+      label: "Go to " + n.step + " " + n.label,
+      hint: "More",
+      run: () => navigate(n.id),
+    })),
     { id: "quick-capture", label: "Quick capture an idea", hint: "⌥⇧P", run: openCapture },
     { id: "idea-bank", label: "Open Idea Bank", hint: "01 Scout", run: () => openScout("ideas") },
     {
@@ -182,7 +229,6 @@ export default function App() {
         window.dispatchEvent(new Event(NEW_IDEA_KEY));
       },
     },
-    ...NAV.map((n) => ({ id: "go-" + n.id, label: `Go to ${n.step} ${n.label}`, hint: "Navigate", run: () => setView(n.id) })),
     {
       id: "new-draft",
       label: "Create draft",
@@ -205,14 +251,14 @@ export default function App() {
     { id: "rhythm-day", label: "Open today's timeline", hint: "04 Rhythm & Queue", run: () => openRhythm({ tab: "day" }) },
     { id: "rhythm-queue", label: "Open draft queue", hint: "04 Rhythm & Queue", run: () => openRhythm({ tab: "queue" }) },
     { id: "engage-radar", label: "Open Engage Radar", hint: "04 Rhythm & Queue", run: () => openRhythm({ tab: "engage" }) },
-    { id: "measure-takeaways", label: "Open Measure Takeaways", hint: "05 Measure", run: () => openMeasureSection("Takeaways") },
-    { id: "playbook-memory", label: "Open Account Playbook Memory", hint: "05 Measure", run: () => openMeasureSection("Account Playbook Memory") },
+    { id: "measure-takeaways", label: "Open Results Takeaways", hint: "Results", run: () => openMeasureSection("Takeaways") },
+    { id: "playbook-memory", label: "Open Account Playbook Memory", hint: "Results", run: () => openMeasureSection("Account Playbook Memory") },
     {
       id: "import-plan",
       label: "Import plan JSON",
       hint: "00 Plan",
       run: () => {
-        setView("plan");
+        navigate("plan");
         setTimeout(() => window.dispatchEvent(new Event(PLAN_IMPORT_EVENT)), 80);
       },
     },
@@ -242,17 +288,24 @@ export default function App() {
     {
       id: "check-updates",
       label: "Check for Updates",
-      hint: updater.availableVersion ? `v${updater.availableVersion} available` : "App updates",
+      hint: updater.availableVersion ? "v" + updater.availableVersion + " available" : "App updates",
       run: () => {
         void runUpdateCheck({ manual: true });
       },
     },
   ];
 
-  const current = NAV.find((n) => n.id === view) ?? NAV[0];
-  // These modules draw their own top bar with controls.
-  const ownHeader = view === "scout" || view === "studio" || view === "visuals" || view === "rhythm" || view === "measure";
+  // Modules that draw their own top bar with controls.
+  const ownHeader =
+    view === "today" ||
+    view === "saved" ||
+    view === "scout" ||
+    view === "studio" ||
+    view === "visuals" ||
+    view === "rhythm" ||
+    view === "measure";
   const dark = typeof document !== "undefined" && document.documentElement.classList.contains("dark");
+  const isMoreActive = MORE_IDS.has(view);
 
   return (
     <div className="flex h-full">
@@ -260,27 +313,63 @@ export default function App() {
         <div className="brand-slot pb-4 pt-0">
           <BrandSidebar />
         </div>
-        <div className="micro px-4 pb-2">Workflow</div>
-        <nav className="flex-1 space-y-0.5 px-2.5">
-          {NAV.map((n, i) => {
-            const Icon = n.icon;
-            const active = n.id === view;
-            return (
-              <button
-                key={n.id}
-                onClick={() => setView(n.id)}
-                className={"nav-item " + (active ? "nav-item-active" : "")}
-                aria-current={active ? "page" : undefined}
-                title={`${n.step} ${n.label} (⌘${i + 1})`}
-              >
-                <Icon size={15} className="nav-icon" />
-                <span className="nav-step muted w-5 text-[11px] tabular-nums">{n.step}</span>
-                <span className="truncate">{n.label}</span>
-                <span className="kbd ml-auto">⌘{i + 1}</span>
-              </button>
-            );
-          })}
+        <nav className="flex-1 overflow-y-auto px-2.5">
+          <div className="space-y-0.5">
+            {PRIMARY_NAV.map((n, i) => {
+              const Icon = n.icon;
+              const active = n.id === view;
+              return (
+                <button
+                  key={n.id}
+                  onClick={() => navigate(n.id)}
+                  className={"nav-item " + (active ? "nav-item-active" : "")}
+                  aria-current={active ? "page" : undefined}
+                  title={n.label + " (⌘" + (i + 1) + ")"}
+                >
+                  <Icon size={15} className="nav-icon" />
+                  <span className="truncate">{n.label}</span>
+                  {n.id === "saved" && savedCount > 0 ? (
+                    <span className="nav-count ml-auto">{savedCount}</span>
+                  ) : (
+                    <span className="kbd ml-auto">⌘{i + 1}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="nav-more-wrap">
+            <button
+              className={"nav-more-toggle " + (isMoreActive && !moreOpen ? "nav-more-active" : "")}
+              onClick={() => setMoreOpen((o) => !o)}
+              aria-expanded={moreOpen}
+            >
+              {moreOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              <span>More</span>
+            </button>
+            {moreOpen && (
+              <div className="mt-1 space-y-0.5">
+                {MORE_NAV.map((n) => {
+                  const Icon = n.icon;
+                  const active = n.id === view;
+                  return (
+                    <button
+                      key={n.id}
+                      onClick={() => navigate(n.id)}
+                      className={"nav-item nav-item-sub " + (active ? "nav-item-active" : "")}
+                      aria-current={active ? "page" : undefined}
+                      title={n.step + " " + n.label}
+                    >
+                      <Icon size={14} className="nav-icon" />
+                      <span className="truncate">{n.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </nav>
+
         <div className="space-y-0.5 border-t p-2.5" style={{ borderColor: "var(--border)" }}>
           {updateBadge && (
             <button
@@ -306,26 +395,37 @@ export default function App() {
           </div>
         </div>
       </aside>
+
       <main className="flex min-w-0 flex-1 flex-col">
         {!ownHeader && (
           <header className="flex h-12 shrink-0 items-center border-b px-6" style={{ borderColor: "var(--border)", background: "color-mix(in srgb, var(--sidebar) 60%, var(--bg))" }} data-tauri-drag-region>
             <h1 className="flex items-center text-[14px] font-semibold">
-              <span className="muted mr-2 tabular-nums">{current.step}</span>
-              {current.label}
-              {view === "plan" && (
-                <>
-                  <span className="mx-2 font-normal" style={{ color: "var(--faint)" }}>/</span>
-                  <span className="muted font-normal">90-Day Growth Roadmap</span>
-                </>
-              )}
+              <span className="muted mr-2 tabular-nums">00</span>
+              Plan
+              <span className="mx-2 font-normal" style={{ color: "var(--faint)" }}>/</span>
+              <span className="muted font-normal">90-Day Growth Roadmap</span>
             </h1>
-            {view === "plan" && <span className="plan-autosave-pill ml-auto">Local plan · autosaved</span>}
+            <span className="plan-autosave-pill ml-auto">Local plan · autosaved</span>
           </header>
         )}
         <div className={ownHeader ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "flex-1 overflow-y-auto p-6"}>
-          {view === "plan" && <Plan onStartPost={startPost} onOpenStudio={() => setView("studio")} onOpenDraft={(id) => openDraft(id)} onOpenRhythm={openRhythm} />}
+          {view === "today" && (
+            <Today
+              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenPlan={() => navigate("plan")}
+              onOpenStudio={openStudio}
+              onOpenSaved={() => navigate("saved")}
+            />
+          )}
+          {view === "saved" && (
+            <Saved
+              onOpenToday={() => navigate("today")}
+              onOpenStudio={openStudio}
+            />
+          )}
+          {view === "plan" && <Plan onStartPost={startPost} onOpenStudio={() => navigate("studio")} onOpenDraft={(id) => openDraft(id)} onOpenRhythm={openRhythm} />}
           {view === "scout" && <Scout tab={scoutTab} onTab={setScoutTab} onQuickCapture={openCapture} onOpenDraft={openDraft} />}
-          {view === "studio" && <Studio onOpenVisuals={() => setView("visuals")} onOpenRhythm={openRhythm} onOpenMemory={() => openMeasureSection("Account Playbook Memory")} />}
+          {view === "studio" && <Studio onOpenVisuals={() => navigate("visuals")} onOpenRhythm={openRhythm} onOpenMemory={() => openMeasureSection("Account Playbook Memory")} />}
           {view === "visuals" && <Visuals onOpenDraft={(id) => openDraft(id)} />}
           {view === "rhythm" && (
             <Rhythm focus={rhythmFocus} onFocusUsed={() => setRhythmFocus(null)} tab={rhythmTab} onTab={setRhythmTab} onEditDraft={(id) => openDraft(id)} onWriteFor={writeForSlot} slotSeed={slotSeed} onSlotSeedUsed={() => setSlotSeed(null)} />
@@ -336,13 +436,13 @@ export default function App() {
               onOpenStudio={openStudio}
               onOpenVisuals={(seed: VisualSeed) => {
                 sessionStorage.setItem(VISUAL_SEED_KEY, JSON.stringify(seed));
-                setView("visuals");
+                navigate("visuals");
               }}
               onOpenIdeas={() => openScout("ideas")}
               onOpenSlots={(seed) => {
                 setRhythmTab("calendar");
                 setSlotSeed(seed);
-                setView("rhythm");
+                navigate("rhythm");
               }}
             />
           )}

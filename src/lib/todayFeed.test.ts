@@ -168,10 +168,10 @@ describe("viral discovery parsing, deduping, and ranking", () => {
 describe("response parsing, similarity check, and placeholders", () => {
   it("parses STRUCTURE + separator + draft cleanly", () => {
     const parsed = parseViralDraftResponse(
-      "STRUCTURE: 3 repeated beats -> twist -> verdict\n---\nI shipped in Texas.\nI shipped in Bangkok.\nNow I ship from Athens.\n\nOnly the excuses changed.",
+      "STRUCTURE: 3 repeated beats -> twist -> verdict\n---\nSmall teams ship on Monday.\nBig teams meet on Monday.\nBy Friday only one has users.\n\nProcess rarely beats speed.",
     );
     expect(parsed.structureNote).toBe("3 repeated beats -> twist -> verdict");
-    expect(parsed.draftBody).toContain("Only the excuses changed.");
+    expect(parsed.draftBody).toContain("Process rarely beats speed.");
   });
 
   it("handles fenced output and missing separator", () => {
@@ -186,7 +186,7 @@ describe("response parsing, similarity check, and placeholders", () => {
     const copy =
       "Cubans fled to Miami. They built businesses. Vietnamese fled to Houston. They built businesses. The only people selling socialism never escaped it.";
     const original =
-      "I worked in Oslo. Teams shipped with ten committees.\n\nI worked in Bangkok. Teams shipped before lunch.\n\nThe slowest teams always have the biggest slide decks.";
+      "Small shops write specs on one page.\n\nGiant orgs write decks for six weeks.\n\nThe slowest teams always have the nicest slides.";
 
     expect(isTooSimilar(copy, source)).toBe(true);
     expect(measureSimilarity(copy, source).reason).toBeTruthy();
