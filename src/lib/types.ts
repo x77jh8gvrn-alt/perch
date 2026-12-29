@@ -263,3 +263,29 @@ export interface PlanMilestone {
   done: number;
   sort_order: number;
 }
+
+export type TodayFeedStatus = "active" | "saved" | "copied" | "skipped";
+
+/** One viral-inspired draft in the Today feed. Mirrors today_feed in today.rs. */
+export interface TodayFeedItem {
+  id: string;
+  source_url: string;
+  source_post_id: string;
+  source_author: string;
+  source_handle: string;
+  source_author_followers: number | null;
+  source_excerpt: string;
+  source_posted_at: string | null;
+  source_views: number | null;
+  source_likes: number | null;
+  source_replies: number | null;
+  source_reposts: number | null;
+  source_score: number | null;
+  pillar: string;
+  structure_note: string;
+  draft_body: string;
+  status: TodayFeedStatus;
+  copied_at: string | null;
+  created_at: string;
+  updated_at: string;
+}

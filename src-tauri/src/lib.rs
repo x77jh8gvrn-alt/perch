@@ -4,6 +4,7 @@ mod feeds;
 mod grok;
 pub mod ideas;
 pub mod memory;
+pub mod today;
 pub mod plans;
 pub mod cli;
 pub mod reviews;
@@ -110,6 +111,36 @@ fn xai_key() -> Result<String, String> {
         Some(k) if !k.trim().is_empty() => Ok(k),
         _ => Err(grok::MISSING_KEY_MESSAGE.to_string()),
     }
+}
+
+
+#[tauri::command]
+async fn grok_viral_discover(input: grok::ViralDiscoverInput) -> Result<grok::ViralDiscoverResult, String> {
+    grok::viral_discover(&xai_key()?, input).await
+}
+
+#[tauri::command]
+fn list_today_feed(state: State<'_, Db>) -> Result<Vec<Value>, String> {
+    let conn = lock(&state)?;
+    today::list(&conn)
+}
+
+#[tauri::command]
+fn upsert_today_feed(state: State<'_, Db>, item: Map<String, Value>) -> Result<Value, String> {
+    let conn = lock(&state)?;
+    today::upsert(&conn, &item)
+}
+
+#[tauri::command]
+fn set_today_feed_status(state: State<'_, Db>, id: String, status: String) -> Result<Value, String> {
+    let conn = lock(&state)?;
+    today::set_status(&conn, &id, &status)
+}
+
+#[tauri::command]
+fn delete_today_feed(state: State<'_, Db>, id: String) -> Result<(), String> {
+    let conn = lock(&state)?;
+    today::delete(&conn, &id)
 }
 
 #[tauri::command]
@@ -515,6 +546,11 @@ pub fn run() {
             grok_post_stats,
             ai_generate,
             grok_scout_x,
+            grok_viral_discover,
+            list_today_feed,
+            upsert_today_feed,
+            set_today_feed_status,
+            delete_today_feed,
             grok_audit_handle,
             grok_engage_radar,
             grok_generate_plan,

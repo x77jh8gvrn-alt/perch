@@ -1,6 +1,6 @@
 import { parseXPostUrl } from "./channels/xRules";
 import { GLOBAL_SCOPE, PROVEN_AT, isGlobal, ruleKey, samePost, sortRules } from "./learningMemory";
-import type { FeedItem, Idea, IdeaStatus, LearningRule, PostLearning, PostingSlot, Provider, RadarItem, RadarStatus, RuleConfidence, StreakPause, TableName } from "./types";
+import type { FeedItem, Idea, IdeaStatus, LearningRule, PostLearning, PostingSlot, Provider, RadarItem, RadarStatus, RuleConfidence, StreakPause, TableName, TodayFeedItem, TodayFeedStatus } from "./types";
 
 /**
  * Storage bridge. Inside the Tauri Mac app every call goes to the Rust core
@@ -390,6 +390,7 @@ export async function exportBackup(): Promise<Record<string, unknown>> {
   out.streak_pauses = await getStreakPauses();
   out.post_learnings = await listPostLearnings();
   out.learning_rules = await listLearningRules();
+  out.today_feed = await listTodayFeed();
   return out;
 }
 
@@ -702,5 +703,114 @@ export async function grokGeneratePlan(input: GrokPlanInput): Promise<Record<str
 
 export async function grokRefreshMetrics(handle: string): Promise<GrokMetricsResult> {
   if (isTauri()) return invoke<GrokMetricsResult>("grok_refresh_metrics", { handle });
+  throw new Error(NATIVE_ONLY);
+}
+
+// ---------- Today feed (SQLite in native app, localStorage in browser preview) ----------
+
+export const TODAY_CHANGED_EVENT = "perch:today-changed";
+
+function todayChanged<T>(value: T): T {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(TODAY_CHANGED_EVENT));
+  return value;
+}
+
+export async function listTodayFeed(): Promise<TodayFeedItem[]> {
+  if (isTauri()) return invoke<TodayFeedItem[]>("list_today_feed");
+  return lsList<TodayFeedItem>("today_feed").sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
+}
+
+export async function upsertTodayFeed(item: Partial<TodayFeedItem>): Promise<TodayFeedItem> {
+  if (isTauri()) return todayChanged(await invoke<TodayFeedItem>("upsert_today_feed", { item }));
+  const rows = lsList<TodayFeedItem>("today_feed");
+  const old = item.id ? rows.find((r) => r.id === item.id) : undefined;
+  const now = new Date().toISOString();
+  const source_url = (item.source_url ?? old?.source_url ?? "").trim();
+  const source_post_id = (item.source_post_id ?? old?.source_post_id ?? "").trim() || parseXPostUrl(source_url)?.id || "";
+  const status: TodayFeedStatus = item.status ?? old?.status ?? "active";
+  const copied_at =
+    item.copied_at !== undefined
+      ? item.copied_at
+      : status === "copied"
+        ? old?.copied_at ?? now
+        : old?.copied_at ?? null;
+  const row: TodayFeedItem = {
+    id: old?.id ?? item.id ?? "today-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7),
+    source_url,
+    source_post_id,
+    source_author: (item.source_author ?? old?.source_author ?? "").trim(),
+    source_handle: (item.source_handle ?? old?.source_handle ?? "").trim().replace(/^@/, ""),
+    source_author_followers: item.source_author_followers !== undefined ? item.source_author_followers : old?.source_author_followers ?? null,
+    source_excerpt: item.source_excerpt ?? old?.source_excerpt ?? "",
+    source_posted_at: item.source_posted_at !== undefined ? item.source_posted_at : old?.source_posted_at ?? null,
+    source_views: item.source_views !== undefined ? item.source_views : old?.source_views ?? null,
+    source_likes: item.source_likes !== undefined ? item.source_likes : old?.source_likes ?? null,
+    source_replies: item.source_replies !== undefined ? item.source_replies : old?.source_replies ?? null,
+    source_reposts: item.source_reposts !== undefined ? item.source_reposts : old?.source_reposts ?? null,
+    source_score: item.source_score !== undefined ? item.source_score : old?.source_score ?? null,
+    pillar: (item.pillar ?? old?.pillar ?? "").trim(),
+    structure_note: (item.structure_note ?? old?.structure_note ?? "").trim(),
+    draft_body: item.draft_body ?? old?.draft_body ?? "",
+    status,
+    copied_at,
+    created_at: old?.created_at ?? item.created_at ?? now,
+    updated_at: now,
+  };
+  lsPut("today_feed", old ? rows.map((r) => (r.id === row.id ? row : r)) : [row, ...rows]);
+  return todayChanged(row);
+}
+
+export async function setTodayFeedStatus(id: string, status: TodayFeedStatus): Promise<TodayFeedItem> {
+  if (isTauri()) return todayChanged(await invoke<TodayFeedItem>("set_today_feed_status", { id, status }));
+  const rows = lsList<TodayFeedItem>("today_feed");
+  const old = rows.find((r) => r.id === id);
+  if (!old) throw new Error("no today_feed item with id '" + id + "'");
+  const now = new Date().toISOString();
+  const next: TodayFeedItem = {
+    ...old,
+    status,
+    copied_at: status === "copied" ? now : old.copied_at,
+    updated_at: now,
+  };
+  lsPut("today_feed", rows.map((r) => (r.id === id ? next : r)));
+  return todayChanged(next);
+}
+
+export async function deleteTodayFeed(id: string): Promise<void> {
+  if (isTauri()) await invoke<void>("delete_today_feed", { id });
+  else lsPut("today_feed", lsList<TodayFeedItem>("today_feed").filter((r) => r.id !== id));
+  todayChanged(undefined);
+}
+
+export interface GrokViralPost {
+  author: string;
+  handle: string;
+  author_followers: number | null;
+  url: string;
+  text: string;
+  posted_at: string | null;
+  views: number | null;
+  likes: number | null;
+  replies: number | null;
+  reposts: number | null;
+  pillar: string;
+  why_trending: string;
+}
+
+export interface GrokViralDiscoverResult {
+  posts: GrokViralPost[];
+  citations: string[];
+  model: string;
+  x_posts_fetched: number | null;
+}
+
+export async function grokViralDiscover(input: {
+  pillars: string[];
+  watched_handles?: string[];
+  queries?: string[];
+  hours_back?: number;
+  handle?: string | null;
+}): Promise<GrokViralDiscoverResult> {
+  if (isTauri()) return invoke<GrokViralDiscoverResult>("grok_viral_discover", { input });
   throw new Error(NATIVE_ONLY);
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { IDEAS_CHANGED_EVENT, MEMORY_CHANGED_EVENT, RHYTHM_CHANGED_EVENT, ROWS_CHANGED_EVENT, X_PUBLISH_CHANGED_EVENT, deleteRow, getStreakPauses, listIdeas, listLearningRules, listPostLearnings, listPostingSlots, listReplyRadar, listRows, upsertRow, xPublishStatus, type XPublishStatus } from "./storage";
+import { IDEAS_CHANGED_EVENT, MEMORY_CHANGED_EVENT, RHYTHM_CHANGED_EVENT, TODAY_CHANGED_EVENT, listTodayFeed, ROWS_CHANGED_EVENT, X_PUBLISH_CHANGED_EVENT, deleteRow, getStreakPauses, listIdeas, listLearningRules, listPostLearnings, listPostingSlots, listReplyRadar, listRows, upsertRow, xPublishStatus, type XPublishStatus } from "./storage";
 import type { Idea, TableName } from "./types";
 import { subscribeDbChanges } from "./dbReload";
 
@@ -121,6 +121,7 @@ export const useReplyRadar = () => useLiveList(listReplyRadar, RHYTHM_CHANGED_EV
 export const useStreakPauses = () => useLiveList(getStreakPauses, RHYTHM_CHANGED_EVENT);
 export const useLearningRules = () => useLiveList(listLearningRules, MEMORY_CHANGED_EVENT);
 export const usePostLearnings = () => useLiveList(listPostLearnings, MEMORY_CHANGED_EVENT);
+export const useTodayFeed = () => useLiveList(listTodayFeed, TODAY_CHANGED_EVENT);
 
 const X_PUBLISH_OFF: XPublishStatus = { enabled: false, auth: null, saved: [] };
 

@@ -141,6 +141,47 @@ pub struct MetricPost {
     pub bookmarks: Option<i64>,
 }
 
+
+#[derive(Debug, Deserialize)]
+pub struct ViralDiscoverInput {
+    #[serde(default)]
+    pub pillars: Vec<String>,
+    #[serde(default)]
+    pub watched_handles: Vec<String>,
+    #[serde(default)]
+    pub queries: Vec<String>,
+    #[serde(default)]
+    pub hours_back: Option<i64>,
+    #[serde(default)]
+    pub handle: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Serialize, Default, PartialEq)]
+pub struct ViralPost {
+    pub author: String,
+    pub handle: String,
+    pub author_followers: Option<i64>,
+    pub url: String,
+    pub text: String,
+    pub posted_at: Option<String>,
+    pub views: Option<i64>,
+    pub likes: Option<i64>,
+    pub replies: Option<i64>,
+    pub reposts: Option<i64>,
+    pub pillar: String,
+    pub why_trending: String,
+}
+
+#[derive(Debug, Serialize, Default)]
+pub struct ViralDiscoverResult {
+    pub posts: Vec<ViralPost>,
+    pub citations: Vec<String>,
+    pub model: String,
+    pub x_posts_fetched: Option<i64>,
+}
+
 #[derive(Debug, Serialize, Default)]
 pub struct MetricsResult {
     pub handle: String,
@@ -616,6 +657,111 @@ pub async fn generate_plan(key: &str, input: PlanGenInput) -> Result<Value, Stri
     Ok(bundle)
 }
 
+
+/// Parses viral discovery results. Drops any item without a real X status URL or text,
+/// and skips the creator's own handle. Never invents metrics.
+pub fn parse_viral_discover(text: &str, own_handle: &str) -> Result<Vec<ViralPost>, String> {
+    let v = extract_json_object(text)?;
+    let rows = v.get("posts").and_then(|a| a.as_array()).cloned().unwrap_or_default();
+    let own = clean_handle(own_handle);
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for p in rows {
+        let url = s(&p, "url");
+        let Some(parsed) = crate::x_fetch::parse_post_url(&url) else {
+            continue;
+        };
+        let handle = {
+            let h = clean_handle(&s(&p, "handle"));
+            if !h.is_empty() {
+                h
+            } else {
+                parsed.handle.as_deref().map(clean_handle).unwrap_or_default()
+            }
+        };
+        if !own.is_empty() && handle.eq_ignore_ascii_case(&own) {
+            continue;
+        }
+        let body = {
+            let t = s(&p, "text");
+            if !t.is_empty() { t } else { s(&p, "summary") }
+        };
+        if body.is_empty() {
+            continue;
+        }
+        if !seen.insert(parsed.id.clone()) {
+            continue;
+        }
+        let author = s(&p, "author");
+        out.push(ViralPost {
+            author: if author.is_empty() { handle.clone() } else { author },
+            handle,
+            author_followers: n(&p, "author_followers").or_else(|| n(&p, "followers")),
+            url: parsed.url(),
+            text: body,
+            posted_at: opt_str(s(&p, "posted_at")),
+            views: n(&p, "views"),
+            likes: n(&p, "likes"),
+            replies: n(&p, "replies"),
+            reposts: n(&p, "reposts"),
+            pillar: {
+                let pl = s(&p, "pillar");
+                if !pl.is_empty() { pl } else { s(&p, "lane") }
+            },
+            why_trending: s(&p, "why_trending"),
+        });
+    }
+    Ok(out)
+}
+
+pub async fn viral_discover(key: &str, input: ViralDiscoverInput) -> Result<ViralDiscoverResult, String> {
+    let hours = input.hours_back.unwrap_or(24).clamp(1, 24 * 7);
+    let from = day(-((hours + 23) / 24));
+    let model = model_of(&input.model);
+    let own = input.handle.as_deref().map(clean_handle).unwrap_or_default();
+    let pillars = if input.pillars.is_empty() {
+        "(general high-signal creator, tech, business, culture posts)".to_string()
+    } else {
+        input.pillars.join("; ")
+    };
+    let watched: Vec<String> = input
+        .watched_handles
+        .iter()
+        .map(|h| clean_handle(h))
+        .filter(|h| !h.is_empty())
+        .take(20)
+        .map(|h| format!("@{h}"))
+        .collect();
+    let watched_line = if watched.is_empty() {
+        String::new()
+    } else {
+        format!("Also check watched accounts when active: {}.
+", watched.join(", "))
+    };
+    let queries_line = if input.queries.is_empty() {
+        String::new()
+    } else {
+        format!("Helpful searches: {}.
+", input.queries.iter().take(10).cloned().collect::<Vec<_>>().join(" | "))
+    };
+    let prompt = format!(
+        "Use X Search to find 8 to 15 recent X posts from the last {hours} hours that are taking off (high views or engagement relative to age and author size) in these topics/pillars: {pillars}.
+         {watched_line}{queries_line}         Prefer standalone text posts with a clear, punchy, repeatable structure (strong hook, crisp rhythm, contrast or list or 3-beat punchline) rather than bare links or news headlines.
+         Return JSON: {{\"posts\": [{{\"author\", \"handle\", \"author_followers\" (number or null), \"url\" (exact https://x.com/<handle>/status/<id> returned by X Search), \"text\" (the actual post text or accurate excerpt), \"posted_at\" (ISO 8601 or null), \"views\" (number or null), \"likes\" (number or null), \"replies\" (number or null), \"reposts\" (number or null), \"pillar\" (matching pillar name or empty string), \"why_trending\" (short reason)}}]}}.\n\
+         Only include posts with a real status URL returned by X Search. Use null for any metric you cannot verify."
+    );
+    let body = build_request(&model, JSON_RULE, &prompt, Some(&from), &[], 4);
+    let resp = call(key, &body).await?;
+    let text = extract_output_text(&resp)?;
+    let posts = parse_viral_discover(&text, &own)?;
+    Ok(ViralDiscoverResult {
+        posts,
+        citations: extract_citations(&resp),
+        model,
+        x_posts_fetched: resp["usage"]["server_side_tool_usage_details"]["x_posts_fetched"].as_i64(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -705,6 +851,30 @@ mod tests {
         assert_eq!(b["input"][1]["content"], "hello");
         let to = b["tools"][0]["to_date"].as_str().unwrap();
         assert_eq!(to.len(), 10);
+    }
+
+
+    #[test]
+    fn parses_viral_discover_and_filters_invalid_or_own() {
+        let posts = parse_viral_discover(
+            r#"{"posts":[
+                {"author":"Jane","handle":"@jane","author_followers":"25K","url":"https://x.com/jane/status/1900000000000000010?s=20","text":"Beat one.\nBeat two.\nVerdict.","views":"1.2M","likes":14000,"replies":null,"reposts":"2.1K","pillar":"Builders","why_trending":"fast velocity"},
+                {"author":"Dup","handle":"jane","url":"https://twitter.com/jane/status/1900000000000000010","text":"Duplicate id"},
+                {"author":"Me","handle":"@owner","url":"https://x.com/owner/status/1900000000000000011","text":"My own post"},
+                {"author":"NoUrl","handle":"bob","url":"https://x.com/bob","text":"Not a status url"},
+                {"author":"Empty","handle":"sam","url":"https://x.com/sam/status/1900000000000000012","text":""}
+            ]}"#,
+            "owner",
+        )
+        .unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].handle, "jane");
+        assert_eq!(posts[0].url, "https://x.com/jane/status/1900000000000000010");
+        assert_eq!(posts[0].author_followers, Some(25_000));
+        assert_eq!(posts[0].views, Some(1_200_000));
+        assert_eq!(posts[0].likes, Some(14_000));
+        assert_eq!(posts[0].replies, None);
+        assert_eq!(posts[0].reposts, Some(2_100));
     }
 
     #[test]
