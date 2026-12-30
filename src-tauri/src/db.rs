@@ -11,6 +11,7 @@ const MIGRATION_RHYTHM: &str = include_str!("../migrations/0004_rhythm.sql");
 const MIGRATION_MEMORY: &str = include_str!("../migrations/0005_learning_memory.sql");
 const MIGRATION_TODAY: &str = include_str!("../migrations/0006_today_feed.sql");
 const MIGRATION_SCAN: &str = include_str!("../migrations/0007_profile_scan.sql");
+const MIGRATION_DEFAULT_RULES: &str = include_str!("../migrations/0008_default_rules.sql");
 
 /// Columns added to existing tables after their first release: (table, column, definition).
 /// Every definition is nullable or has a constant default, so existing rows stay valid.
@@ -178,6 +179,8 @@ pub fn init(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(MIGRATION_SCAN).map_err(|e| e.to_string())?;
     // v1.5: who wrote a rule ('user', 'ai', 'scan'); empty for rules saved before.
     add_column_if_missing(conn, "learning_rules", "origin", "TEXT NOT NULL DEFAULT ''")?;
+    // v1.6 migration: switches for the built-in default rule set, new tables. Missing rows mean "on".
+    conn.execute_batch(MIGRATION_DEFAULT_RULES).map_err(|e| e.to_string())?;
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM profiles", [], |r| r.get(0))
         .map_err(|e| e.to_string())?;

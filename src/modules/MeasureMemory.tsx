@@ -12,6 +12,7 @@ import type { GrowthPlan, LearningRule, PostLearning, PublishedPost } from "../l
 import { ConfirmDelete } from "./RhythmDialogs";
 import { SectionHead } from "./MeasureParts";
 import { ProfileScan } from "./ProfileScan";
+import { DefaultRulesPanel } from "./DefaultRules";
 import { ConfidenceBadge, EMPTY_RULE, EvidenceLink, PolarityBadge, RuleFields, ScopePill, ruleReady, toDraft } from "./MemoryParts";
 import { PostMortemDialog, type PostMortemSubject } from "./PostMortemDialog";
 
@@ -108,6 +109,7 @@ export function AccountMemory({ posts, median, pillars, plan, handle, now }: { p
         <button className="studio-mini-btn" aria-expanded={adding} onClick={() => { setAdding(!adding); if (tab === "postmortems" || tab === "retired") setTab("active"); }}><Plus size={12} /> Add rule</button>
       </SectionHead>
       <ProfileScan posts={posts} />
+      <DefaultRulesPanel />
       {(rules.error ?? learnings.error) && <Notice tone="bad">{rules.error ?? learnings.error}</Notice>}
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
 

@@ -2,7 +2,7 @@ import { parseXPostUrl } from "./channels/xRules";
 import { startJob } from "./jobs";
 import { activePlan, planPillars } from "./plans";
 import { watchedHandles } from "./scoutView";
-import { aiGenerate, fetchXPost, grokViralDiscover, listLearningRules, listRows, listTodayFeed, upsertTodayFeed } from "./storage";
+import { aiGenerate, fetchXPost, getDefaultRulesState, grokViralDiscover, listLearningRules, listRows, listTodayFeed, upsertTodayFeed } from "./storage";
 import {
   DEFAULT_BATCH_SIZE,
   DEFAULT_CHAR_LIMIT,
@@ -33,7 +33,7 @@ function setting<T>(key: string, fallback: T): T {
 }
 
 async function context() {
-  const [plans, samples, rules] = await Promise.all([listRows<GrowthPlan>("growth_plans"), listRows<VoiceSample>("voice_samples"), listLearningRules()]);
+  const [plans, samples, rules, defaultRules] = await Promise.all([listRows<GrowthPlan>("growth_plans"), listRows<VoiceSample>("voice_samples"), listLearningRules(), getDefaultRulesState()]);
   const plan = activePlan(plans) ?? null;
   const pillars = planPillars(plan);
   const voice = voiceContext(samples, plan?.handle);
@@ -44,7 +44,7 @@ async function context() {
     const res = await aiGenerate({ provider, model: model || null, system, prompt, base_url: provider === "ollama" ? ollamaUrl : null });
     return res.text;
   };
-  return { plan, pillars, voice, rules, generate };
+  return { plan, pillars, voice, rules, defaultRules, generate };
 }
 
 const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -55,7 +55,7 @@ export function startFindNewPosts(): boolean {
     "today-find",
     async ({ progress, produced }) => {
       progress({ label: "Searching X for posts taking off right now…", done: 0, total: DEFAULT_BATCH_SIZE });
-      const [{ plan, pillars, voice, rules, generate }, scoutRows, feedRows] = await Promise.all([context(), listRows<ScoutItem>("scout_items"), listTodayFeed()]);
+      const [{ plan, pillars, voice, rules, defaultRules, generate }, scoutRows, feedRows] = await Promise.all([context(), listRows<ScoutItem>("scout_items"), listTodayFeed()]);
       const watched = watchedHandles(scoutRows);
       const queries = scoutRows.filter((r) => r.source === "query").map((r) => r.body);
       const res = await grokViralDiscover({
@@ -85,7 +85,7 @@ export function startFindNewPosts(): boolean {
         const { source, score, pillar } = ranked[i];
         progress({ label: "Writing draft " + (i + 1) + " of " + ranked.length + "…", done: i, total: ranked.length });
         try {
-          const gen = await generateDraftForSource(source, { voice, plan, pillar, pillars, rules, limit: DEFAULT_CHAR_LIMIT, generate });
+          const gen = await generateDraftForSource(source, { voice, plan, pillar, pillars, rules, defaultRules, limit: DEFAULT_CHAR_LIMIT, generate });
           await upsertTodayFeed({
             source_url: source.url,
             source_post_id: source.postId,
@@ -136,12 +136,12 @@ export function startDraftFromUrl(raw: string): boolean | "invalid" {
     "today-url",
     async ({ progress, produced }) => {
       progress({ label: "Reading the post and writing a draft…", done: 0, total: 1 });
-      const { plan, pillars, voice, rules, generate } = await context();
+      const { plan, pillars, voice, rules, defaultRules, generate } = await context();
       const fetched = await fetchXPost(url);
       const source = viralSourceFromFetched(fetched, pillars[0]?.name ?? "");
       if (!source) throw new Error(fetched.note || "Could not read text from that X post link.");
       const pillar = pickBestPillar(source, pillars);
-      const gen = await generateDraftForSource(source, { voice, plan, pillar, pillars, rules, limit: DEFAULT_CHAR_LIMIT, generate });
+      const gen = await generateDraftForSource(source, { voice, plan, pillar, pillars, rules, defaultRules, limit: DEFAULT_CHAR_LIMIT, generate });
       await upsertTodayFeed({
         source_url: source.url,
         source_post_id: source.postId,
@@ -172,7 +172,7 @@ export function startRegenerate(item: TodayFeedItem, currentBody: string): boole
   return startJob(
     "today-regen",
     async ({ produced }) => {
-      const { pillars, voice, plan, rules, generate } = await context();
+      const { pillars, voice, plan, rules, defaultRules, generate } = await context();
       const source: Pick<ViralSource, "author" | "handle" | "text" | "pillar"> = {
         author: item.source_author,
         handle: item.source_handle,
@@ -185,6 +185,7 @@ export function startRegenerate(item: TodayFeedItem, currentBody: string): boole
         pillar: item.pillar || pillars[0]?.name || "",
         pillars,
         rules,
+        defaultRules,
         limit: DEFAULT_CHAR_LIMIT,
         previousDraft: currentBody,
         generate,

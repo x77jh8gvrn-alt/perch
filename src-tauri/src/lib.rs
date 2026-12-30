@@ -1,5 +1,6 @@
 mod ai;
 pub mod db;
+pub mod defaults;
 mod feeds;
 mod grok;
 pub mod ideas;
@@ -386,6 +387,21 @@ fn delete_post_learning(state: State<'_, Db>, id: String) -> Result<(), String> 
 }
 
 #[tauri::command]
+fn default_rules_state(state: State<'_, Db>) -> Result<Value, String> {
+    defaults::state(&*lock(&state)?)
+}
+
+#[tauri::command]
+fn set_default_rules_enabled(state: State<'_, Db>, enabled: bool) -> Result<Value, String> {
+    defaults::set_enabled(&*lock(&state)?, enabled)
+}
+
+#[tauri::command]
+fn set_default_rule_enabled(state: State<'_, Db>, rule_id: String, enabled: bool) -> Result<Value, String> {
+    defaults::set_rule_enabled(&*lock(&state)?, &rule_id, enabled)
+}
+
+#[tauri::command]
 fn list_learning_rules(state: State<'_, Db>) -> Result<Vec<Value>, String> {
     memory::list_rules(&*lock(&state)?)
 }
@@ -632,6 +648,9 @@ pub fn run() {
             upsert_post_learning,
             delete_post_learning,
             list_learning_rules,
+            default_rules_state,
+            set_default_rules_enabled,
+            set_default_rule_enabled,
             upsert_learning_rule,
             strengthen_learning_rule,
             set_learning_rule_confidence,

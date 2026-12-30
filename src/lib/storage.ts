@@ -1,5 +1,6 @@
 import { parseXPostUrl } from "./channels/xRules";
 import { GLOBAL_SCOPE, PROVEN_AT, isGlobal, ruleKey, samePost, sortRules } from "./learningMemory";
+import { normalizeDefaultRulesState, DEFAULT_RULES, type DefaultRulesState } from "./defaultRules";
 import type { FeedItem, Idea, IdeaStatus, LearningRule, PostLearning, PostingSlot, Provider, RadarItem, RadarStatus, RuleConfidence, StreakPause, TableName, TodayFeedItem, TodayFeedStatus } from "./types";
 
 /**
@@ -367,6 +368,39 @@ export async function deleteLearningRule(id: string): Promise<void> {
   memoryChanged(undefined);
 }
 
+// ---------- Built-in default rule set (v1.6). Only the switches are stored; missing means on. ----------
+
+const DEFAULT_RULES_LS = "default_rules";
+
+function lsDefaultRules(): DefaultRulesState {
+  try {
+    return normalizeDefaultRulesState(JSON.parse(localStorage.getItem(LS_PREFIX + DEFAULT_RULES_LS) ?? "null"));
+  } catch {
+    return normalizeDefaultRulesState(null);
+  }
+}
+
+export async function getDefaultRulesState(): Promise<DefaultRulesState> {
+  if (isTauri()) return normalizeDefaultRulesState(await invoke("default_rules_state"));
+  return lsDefaultRules();
+}
+
+export async function setDefaultRulesEnabled(enabled: boolean): Promise<DefaultRulesState> {
+  if (isTauri()) return memoryChanged(normalizeDefaultRulesState(await invoke("set_default_rules_enabled", { enabled })));
+  const next = { ...lsDefaultRules(), enabled };
+  localStorage.setItem(LS_PREFIX + DEFAULT_RULES_LS, JSON.stringify(next));
+  return memoryChanged(next);
+}
+
+export async function setDefaultRuleEnabled(ruleId: string, enabled: boolean): Promise<DefaultRulesState> {
+  if (isTauri()) return memoryChanged(normalizeDefaultRulesState(await invoke("set_default_rule_enabled", { ruleId, enabled })));
+  if (!DEFAULT_RULES.some((r) => r.id === ruleId)) throw new Error("no default rule with id '" + ruleId + "'");
+  const old = lsDefaultRules();
+  const next = { ...old, rules: { ...old.rules, [ruleId]: enabled } };
+  localStorage.setItem(LS_PREFIX + DEFAULT_RULES_LS, JSON.stringify(next));
+  return memoryChanged(next);
+}
+
 /** Fired after code outside a module's own useRows changed drafts or posts, so open lists reload. */
 export const ROWS_CHANGED_EVENT = "perch:rows-changed";
 
@@ -390,6 +424,7 @@ export async function exportBackup(): Promise<Record<string, unknown>> {
   out.streak_pauses = await getStreakPauses();
   out.post_learnings = await listPostLearnings();
   out.learning_rules = await listLearningRules();
+  out.default_rules = await getDefaultRulesState();
   out.today_feed = await listTodayFeed();
   out.profile_scan = {
     state: await getProfileScanState(),

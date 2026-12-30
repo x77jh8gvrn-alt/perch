@@ -653,3 +653,31 @@ aside[data-tauri-drag-region] {
 .mem-scan-changes li:last-child { padding-bottom: 0; }
 .mem-scan-evidence { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 4px 0 0; }
 .mem-scan-evidence > * { max-width: 100%; min-width: 0; }
+
+/* v1.6: built-in default rule set in Account Playbook Memory */
+.mem-defaults { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 4px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--plan-recessed); }
+.mem-defaults-head { display: flex; align-items: center; gap: 10px; }
+.mem-defaults-title { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; font-size: 13px; }
+.mem-defaults-title .muted { font-size: 12px; }
+.mem-defaults-off .mem-defaults-title strong { color: var(--muted); }
+.mem-defaults-credit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0; font-size: 12px; }
+.mem-defaults-credit .rh-link { display: inline-flex; align-items: center; gap: 4px; }
+.mem-defaults-toggle { margin-left: auto; }
+.mem-defaults-list { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 0; padding: 0; list-style: none; }
+.mem-defaults-item { display: grid; grid-template-columns: 64px 1fr auto; align-items: start; gap: 10px; padding: 7px 4px; border-top: 1px solid var(--border); font-size: 12.5px; line-height: 1.45; }
+.mem-defaults-num { font-size: 11px; font-weight: 650; color: var(--muted); padding-top: 2px; white-space: nowrap; }
+.mem-defaults-text { overflow-wrap: anywhere; }
+.mem-defaults-item-off .mem-defaults-text { color: var(--muted); }
+.mem-defaults-item .switch { margin-top: 1px; }
+.switch:disabled { opacity: 0.45; cursor: not-allowed; }
+.mem-defaults-check, .mem-defaults-note { margin: 2px 0 0; font-size: 12px; line-height: 1.45; }
+.prepub { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--border); background: var(--plan-recessed); }
+.prepub-head { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.prepub-src { margin-left: auto; font-size: 11px; }
+.prepub-list { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.prepub-item { display: grid; grid-template-columns: 14px auto 1fr; gap: 6px; align-items: baseline; font-size: 12px; line-height: 1.4; }
+.prepub-mark { font-weight: 700; text-align: center; }
+.prepub-pass .prepub-mark { color: var(--emerald, #10b981); }
+.prepub-warn .prepub-mark { color: #f59e0b; }
+.prepub-fail .prepub-mark { color: #f43f5e; }
+.prepub-detail { color: var(--muted); overflow-wrap: anywhere; }

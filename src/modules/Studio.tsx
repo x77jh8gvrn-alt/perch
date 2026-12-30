@@ -30,13 +30,15 @@ import {
 } from "lucide-react";
 import { Card, Empty, Notice, errorMessage } from "../components/ui";
 import { VisualThumb } from "../components/VisualThumb";
-import { useIdeas, useLearningRules, useLocalSetting, useNow, usePostingSlots, useRows, useXPublish } from "../lib/hooks";
+import { useIdeas, useDefaultRules, useLearningRules, useLocalSetting, useNow, usePostingSlots, useRows, useXPublish } from "../lib/hooks";
 import { aiGenerate, listIdeas, listPostingSlots, listRows } from "../lib/storage";
 import { detachVisual, isVisualFile, setVisualTarget } from "../lib/draftVisual";
 import { copyAndOpenComposer, publishDraft } from "../lib/publish";
 import { EMPTY_HISTORY, REWRITES, applyRewrite, recordChange, redoChange, rewritePrompt, undoChange, type RewriteId, type TextHistory } from "../lib/rewrite";
 import { CLOSERS, applyCloser, closerPrompt, parseCloser, type CloserId } from "../lib/closers";
 import { aiNotSetUp } from "../lib/labFlow";
+import { withDefaultRules } from "../lib/defaultRules";
+import { PrePublishCheck } from "./DefaultRules";
 import { guardRules, memoryBlock, memoryGuard, promptRules, rulesFor } from "../lib/learningMemory";
 import { VOICE_KINDS, samplesOf, voiceContext } from "../lib/voice";
 import { nextClearSlot } from "../lib/rhythmView";
@@ -184,7 +186,8 @@ export function Studio({ onOpenVisuals, onOpenRhythm, onOpenMemory }: { onOpenVi
   // What past posts taught: the rules go into every prompt, and the ones with a trigger check the text as it is typed.
   const { rows: learned } = useLearningRules();
   const activeRules = useMemo(() => rulesFor(learned, pillar), [learned, pillar]);
-  const memory = useMemo(() => memoryBlock(promptRules(learned, pillar)), [learned, pillar]);
+  const defaultRules = useDefaultRules();
+  const memory = useMemo(() => withDefaultRules(memoryBlock(promptRules(learned, pillar)), defaultRules), [learned, pillar, defaultRules]);
   const alerts = useMemo(() => memoryGuard(body, learned, pillar), [body, learned, pillar]);
   const guards = useMemo(() => guardRules(learned, pillar).length, [learned, pillar]);
   const verdict = useMemo(() => {
@@ -1111,6 +1114,7 @@ export function Studio({ onOpenVisuals, onOpenRhythm, onOpenMemory }: { onOpenVi
                 ))}
               </ul>
               <MemoryGuard alerts={alerts} guards={guards} hasText={body.trim() !== ""} posts={posts.rows} />
+              <PrePublishCheck text={body} />
             </section>
 
             <section className="studio-card studio-drafts">

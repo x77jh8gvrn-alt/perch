@@ -1,3 +1,4 @@
+import { PrePublishCheck } from "./DefaultRules";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -407,6 +408,8 @@ export function TodayCard({
             ))}
           </div>
         )}
+
+        <PrePublishCheck text={body} />
 
         {placeholders.length > 0 && (
           <div className="today-placeholder-warn" role="status">

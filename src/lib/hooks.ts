@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { getJobs, subscribeJobs, type JobsState } from "./jobs";
+import { getDefaultRulesState } from "./storage";
+import { DEFAULT_RULES_ON, type DefaultRulesState } from "./defaultRules";
 import { IDEAS_CHANGED_EVENT, MEMORY_CHANGED_EVENT, RHYTHM_CHANGED_EVENT, TODAY_CHANGED_EVENT, listTodayFeed, ROWS_CHANGED_EVENT, X_PUBLISH_CHANGED_EVENT, deleteRow, getStreakPauses, listIdeas, listLearningRules, listPostLearnings, listPostingSlots, listReplyRadar, listRows, upsertRow, xPublishStatus, type XPublishStatus } from "./storage";
 import type { Idea, TableName } from "./types";
 import { subscribeDbChanges } from "./dbReload";
@@ -121,6 +123,24 @@ export const usePostingSlots = () => useLiveList(listPostingSlots, RHYTHM_CHANGE
 export const useReplyRadar = () => useLiveList(listReplyRadar, RHYTHM_CHANGED_EVENT);
 export const useStreakPauses = () => useLiveList(getStreakPauses, RHYTHM_CHANGED_EVENT);
 export const useLearningRules = () => useLiveList(listLearningRules, MEMORY_CHANGED_EVENT);
+
+/** The built-in default rule set's switches. Starts as "on", which is also the stored default. */
+export function useDefaultRules(): DefaultRulesState {
+  const [state, setState] = useState<DefaultRulesState>(DEFAULT_RULES_ON);
+  useEffect(() => {
+    let live = true;
+    const reload = () => void getDefaultRulesState().then((s) => { if (live) setState(s); }, () => undefined);
+    reload();
+    window.addEventListener(MEMORY_CHANGED_EVENT, reload);
+    const off = subscribeDbChanges(reload);
+    return () => {
+      live = false;
+      window.removeEventListener(MEMORY_CHANGED_EVENT, reload);
+      off();
+    };
+  }, []);
+  return state;
+}
 export const usePostLearnings = () => useLiveList(listPostLearnings, MEMORY_CHANGED_EVENT);
 export const useTodayFeed = () => useLiveList(listTodayFeed, TODAY_CHANGED_EVENT);
 

@@ -1,6 +1,7 @@
 import { activeChannel } from "./channels/xAdapter";
 import { parseXPostUrl } from "./channels/xRules";
 import { memoryBlock, promptRules, withMemory } from "./learningMemory";
+import { withDefaultRules, type DefaultRulesState } from "./defaultRules";
 import type { Pillar } from "./plans";
 import type { FetchedPost, GrokViralPost } from "./storage";
 import type { GrowthPlan, LearningRule, TodayFeedItem } from "./types";
@@ -354,11 +355,13 @@ export function viralDraftPrompt(
     limit?: number;
     previousDraft?: string;
     retryReason?: string;
+    /** Switches of the built-in default rule set. Left out or off: the prompt is unchanged. */
+    defaultRules?: DefaultRulesState | null;
   },
 ): string {
   const limit = ctx.limit ?? DEFAULT_CHAR_LIMIT;
   const activeRules = promptRules(ctx.rules, ctx.pillar);
-  const mem = memoryBlock(activeRules);
+  const mem = withDefaultRules(memoryBlock(activeRules), ctx.defaultRules);
   const pillarList = ctx.pillars.map((p) => (p.description ? p.name + ": " + p.description : p.name)).join("\n- ");
   const parts = [
     "Analyze the structure of this viral X post, then write ONE completely original X post in the author's voice that borrows only its structure and rhythm.",
@@ -436,6 +439,7 @@ export async function generateDraftForSource(
     limit?: number;
     previousDraft?: string;
     generate: (req: { system: string; prompt: string }) => Promise<string>;
+    defaultRules?: DefaultRulesState | null;
   },
 ): Promise<GenerateDraftResult> {
   const limit = ctx.limit ?? DEFAULT_CHAR_LIMIT;
@@ -452,6 +456,7 @@ export async function generateDraftForSource(
       limit,
       previousDraft: ctx.previousDraft,
       retryReason,
+      defaultRules: ctx.defaultRules,
     });
     const raw = await ctx.generate({ system, prompt });
     const parsed = parseViralDraftResponse(raw);
